@@ -1,0 +1,6 @@
+{
+  "name": "Brzeg",
+  "description": "Spokojna gra survivalowo-budowlana 3D z widokiem z pierwszej osoby: wyspa z jeziorem, skały ze złożami rud, odrastające drzewa, budowanie jak w Fortnite z edycją 3x3, złote zamki na klucze, rolnictwo i wędkowanie.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
