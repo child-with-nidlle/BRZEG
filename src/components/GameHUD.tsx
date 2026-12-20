@@ -40,6 +40,7 @@ import {
 import { getPieceVariantLabels } from '../game/building';
 import { ACHIEVEMENTS } from '../game/achievements';
 import { ItemIcon } from './ItemIcon';
+import { WeaponCrosshair } from './WeaponCrosshair';
 
 interface GameHUDProps {
   snap: HudSnapshot;
@@ -70,7 +71,8 @@ const PIECE_LIST: { id: BuildPieceType; key: string; label: string }[] = [
   { id: 'dock', key: "'", label: 'Pomost' },
   { id: 'trapdoor', key: '/', label: 'Właz' },
   { id: 'floor', key: 'X', label: 'Podłoga' },
-  { id: 'ramp', key: 'C', label: 'Schody' },
+  { id: 'ramp', key: 'C', label: 'Rampa' },
+  { id: 'stairs', key: '`', label: 'Schody' },
   { id: 'roof', key: 'V', label: 'Dach' },
   { id: 'balcony', key: '-', label: 'Balkon' },
   { id: 'palisade', key: '=', label: 'Palisada' },
@@ -223,6 +225,40 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           style={{
             background: `radial-gradient(circle at center, rgba(190,38,30,0) 48%, rgba(205,42,32,${(
               snap.damageFlash * 0.45
+            ).toFixed(2)}) 100%)`,
+          }}
+          aria-hidden="true"
+        />
+      )}
+      {/* Kraken Hurricane Wind Distortion Overlay */}
+      {snap.stormDistortion > 0.04 && (
+        <div
+          className="pointer-events-none fixed inset-0 -z-10"
+          style={{
+            opacity: Math.min(0.95, snap.stormDistortion),
+            background: `radial-gradient(circle at center, rgba(16,44,58,0) 38%, rgba(8,28,40,${(
+              snap.stormDistortion * 0.68
+            ).toFixed(2)}) 100%)`,
+          }}
+          aria-hidden="true"
+        >
+          <svg className="w-full h-full opacity-35" viewBox="0 0 1200 720" preserveAspectRatio="none">
+            <line x1="-60" y1="90" x2="480" y2="140" stroke="#9be4ff" strokeWidth="2" />
+            <line x1="210" y1="210" x2="860" y2="250" stroke="#cbeeff" strokeWidth="1.5" />
+            <line x1="560" y1="120" x2="1240" y2="175" stroke="#8fd2f0" strokeWidth="2.5" />
+            <line x1="-40" y1="440" x2="620" y2="490" stroke="#a6e6ff" strokeWidth="2" />
+            <line x1="420" y1="560" x2="1250" y2="510" stroke="#c0ebff" strokeWidth="1.5" />
+            <line x1="120" y1="640" x2="780" y2="600" stroke="#8ad4f5" strokeWidth="2" />
+          </svg>
+        </div>
+      )}
+      {/* Dragon Fire Burning Edge Vignette */}
+      {snap.burningIntensity > 0.04 && (
+        <div
+          className="pointer-events-none fixed inset-0 -z-10"
+          style={{
+            background: `radial-gradient(circle at center, rgba(255,110,20,0) 42%, rgba(220,62,14,${(
+              snap.burningIntensity * 0.56
             ).toFixed(2)}) 100%)`,
           }}
           aria-hidden="true"
@@ -550,15 +586,26 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </button>
         )}
 
-        <div
-          className={`w-2 h-2 rounded-full border transition-transform duration-100 ${
-            snap.fishingState === 'bite'
-              ? 'scale-150 bg-[#E0A446] border-[#181512]'
-              : snap.editingPieceId
-              ? 'scale-125 bg-[#3B9ED8] border-white'
-              : 'bg-[#F5F0E6]/90 border-[#181512]/80'
-          }`}
-        />
+        {snap.isCrouching && !snap.isSpyglassZoom && snap.screen === 'playing' ? (
+          <WeaponCrosshair
+            itemId={snap.slots[snap.selectedHotbar]?.itemId ?? null}
+            weaponLabel={
+              snap.slots[snap.selectedHotbar]
+                ? ITEMS[snap.slots[snap.selectedHotbar]!.itemId]?.name
+                : undefined
+            }
+          />
+        ) : (
+          <div
+            className={`w-2 h-2 rounded-full border transition-transform duration-100 ${
+              snap.fishingState === 'bite'
+                ? 'scale-150 bg-[#E0A446] border-[#181512]'
+                : snap.editingPieceId
+                ? 'scale-125 bg-[#3B9ED8] border-white'
+                : 'bg-[#F5F0E6]/90 border-[#181512]/80'
+            }`}
+          />
+        )}
       </div>
 
       {/* Bottom Dock: Toasts + Contextual Info Box + Build Strip (with tabs) + Hunger + 8-Slot Hotbar */}
@@ -865,6 +912,92 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
         )}
 
+        {/* Titan Boss Health Bar */}
+        {snap.activeTitanAlert && (
+          <div className="flex flex-col gap-1.5 bg-[rgba(18,12,18,0.95)] border border-[#E0A446]/70 rounded-lg px-4 py-2 text-xs text-[#F5F0E6] min-w-[300px] max-w-[440px] w-[36vw] shadow-lg tabular-nums">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex flex-col">
+                <span className="font-bold tracking-wide text-sm text-[#FFE29E]">
+                  {snap.activeTitanAlert.name}
+                </span>
+                <span className="text-[10px] text-[#C8B8A2]">
+                  {snap.activeTitanAlert.subtitle}
+                  {typeof snap.activeTitanAlert.tentaclesAlive === 'number' &&
+                    ` · Macki: ${snap.activeTitanAlert.tentaclesAlive}/8`}
+                  {snap.activeTitanAlert.helperActive && ' · Król Szkieletów aktywny!'}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 text-[11px] text-[#F5F0E6]">
+                <Navigation
+                  className="w-3.5 h-3.5 text-[#E0A446]"
+                  style={{
+                    transform: `rotate(${Math.round(
+                      (snap.activeTitanAlert.relativeAngle * 180) / Math.PI
+                    )}deg)`,
+                  }}
+                />
+                <span>{snap.activeTitanAlert.distance}m</span>
+              </div>
+            </div>
+            <div className="relative w-full h-2.5 bg-[rgba(255,255,255,0.12)] rounded overflow-hidden">
+              <div
+                className="h-full transition-all duration-150"
+                style={{
+                  width: `${Math.max(
+                    0,
+                    Math.min(
+                      100,
+                      (snap.activeTitanAlert.hp / Math.max(1, snap.activeTitanAlert.maxHp)) * 100
+                    )
+                  )}%`,
+                  background:
+                    snap.activeTitanAlert.id === 'kraken'
+                      ? 'linear-gradient(90deg, #1ea7a0, #55f0dc)'
+                      : snap.activeTitanAlert.id === 'dragon'
+                      ? 'linear-gradient(90deg, #b81d18, #ff9922)'
+                      : 'linear-gradient(90deg, #707d8c, #e0523d)',
+                }}
+              />
+            </div>
+            <div className="flex justify-between text-[10px] font-semibold text-[#EADCC8]">
+              <span>TYTAN</span>
+              <span>
+                {snap.activeTitanAlert.hp} / {snap.activeTitanAlert.maxHp} HP
+              </span>
+            </div>
+          </div>
+        )}
+
+        {/* Compact Living Titan Compass Strip */}
+        {snap.titanMarkers.length > 0 && !snap.activeTitanAlert && (
+          <div className="flex items-center gap-2 flex-wrap justify-center bg-[rgba(18,16,20,0.84)] border border-[rgba(224,164,70,0.32)] rounded-lg px-2.5 py-1 text-[10px] text-[#E6DCCB] tabular-nums">
+            <span className="text-[#E0A446] font-semibold">Tytani:</span>
+            {snap.titanMarkers.map((tm) => (
+              <span key={tm.id} className="flex items-center gap-1">
+                <Navigation
+                  className="w-2.5 h-2.5 shrink-0"
+                  style={{
+                    color:
+                      tm.id === 'kraken' ? '#4de8d5' : tm.id === 'dragon' ? '#ff7a24' : '#d96452',
+                    transform: `rotate(${Math.round((tm.relativeAngle * 180) / Math.PI)}deg)`,
+                  }}
+                />
+                <span>{tm.name}</span>
+                <span className="text-[#B8AE9E]">{tm.distance}m</span>
+              </span>
+            ))}
+            {(snap.altarHeartsPlaced.length > 0 ||
+              countItem(snap.slots, 'heart_kraken') +
+                countItem(snap.slots, 'heart_monstrum') +
+                countItem(snap.slots, 'heart_dragon') >
+                0) && (
+              <span className="text-[#8cf5ff] font-semibold border-l border-[rgba(255,255,255,0.15)] pl-2">
+                Ołtarz: {snap.altarHeartsPlaced.length}/3
+              </span>
+            )}
+          </div>
+        )}
+
         {/* Pirate Pistol Ammo Strip */}
         {activeSlot?.itemId === 'pirate_pistol' && (
           <div className="flex items-center gap-1.5 bg-[rgba(24,20,16,0.9)] border border-[rgba(224,164,70,0.4)] rounded-lg px-2.5 py-1 text-[11px] text-[#F5F0E6] tabular-nums">
@@ -931,6 +1064,16 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               {snap.isSpyglassZoom && (
                 <span className="text-[#CBE2EE] font-medium whitespace-nowrap drop-shadow-sm">
                   · Przybliżenie
+                </span>
+              )}
+              {snap.isSprinting && !snap.isCrouching && (
+                <span className="text-[#F7DC88] font-medium whitespace-nowrap drop-shadow-sm">
+                  · Sprint
+                </span>
+              )}
+              {snap.isCrouching && (
+                <span className="text-[#CBE8C2] font-medium whitespace-nowrap drop-shadow-sm">
+                  · Kucanie (celownik)
                 </span>
               )}
             </div>

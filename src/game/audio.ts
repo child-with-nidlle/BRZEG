@@ -398,6 +398,28 @@ class SoundEngine {
       this.noiseBurst(0.32, 620, 'lowpass', 0.22, 0.9);
     }
   }
+
+  playKrakenRoar(): void {
+    this.tone(72, 34, 1.35, 'sawtooth', 0.22);
+    this.tone(110, 46, 1.15, 'triangle', 0.16, 0.08);
+    this.noiseBurst(1.2, 310, 'lowpass', 0.22, 1.1);
+  }
+
+  playTentacleSlam(): void {
+    this.tone(140, 32, 0.42, 'sawtooth', 0.22);
+    this.noiseBurst(0.45, 780, 'bandpass', 0.24, 0.9);
+  }
+
+  playDragonRoar(): void {
+    this.tone(185, 58, 1.1, 'sawtooth', 0.2);
+    this.tone(92, 42, 1.25, 'square', 0.12, 0.05);
+    this.noiseBurst(1.3, 920, 'bandpass', 0.26, 0.85);
+  }
+
+  playMeteorImpact(): void {
+    this.tone(125, 24, 0.55, 'sawtooth', 0.24);
+    this.noiseBurst(0.55, 520, 'lowpass', 0.28, 0.7);
+  }
 }
 
 export const sound = new SoundEngine();

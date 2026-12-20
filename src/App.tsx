@@ -134,6 +134,54 @@ export default function App() {
           onReturnToTitle={() => engineRef.current?.returnToTitleFromDeath()}
         />
       )}
+
+      {snap?.screen === 'victory' && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(8,10,16,0.88)] p-6">
+          <div className="max-w-lg w-full bg-[rgba(22,19,28,0.98)] border-2 border-[#f2c85c] rounded-xl p-8 text-center shadow-2xl text-[#F5F0E6]">
+            <div className="text-xs uppercase tracking-[0.22em] text-[#8cf5ff] font-semibold mb-2">
+              Ołtarz Wróżki rozbłysnął
+            </div>
+            <h1 className="text-3xl font-bold text-[#ffe394] mb-3">
+              Zwycięstwo — Ukończyłeś Grę!
+            </h1>
+            <p className="text-sm text-[#d4c8b4] mb-6 leading-relaxed">
+              Złożyłeś w ofierze wszystkie trzy Serca Tytanów — Krakena Otchłani, Szkieleta Monstrum oraz Japońskiego Smoka Ryūjina. Archipelag został ocalony!
+            </p>
+            <div className="grid grid-cols-3 gap-3 mb-7 text-xs tabular-nums">
+              <div className="bg-[rgba(255,255,255,0.06)] border border-[rgba(242,200,92,0.28)] rounded-lg p-3">
+                <div className="text-[#a89c88]">Dzień</div>
+                <div className="text-lg font-bold text-[#ffe394]">{snap.dayCount}</div>
+              </div>
+              <div className="bg-[rgba(255,255,255,0.06)] border border-[rgba(242,200,92,0.28)] rounded-lg p-3">
+                <div className="text-[#a89c88]">Serca Tytanów</div>
+                <div className="text-lg font-bold text-[#8cf5ff]">{snap.altarHeartsPlaced.length} / 3</div>
+              </div>
+              <div className="bg-[rgba(255,255,255,0.06)] border border-[rgba(242,200,92,0.28)] rounded-lg p-3">
+                <div className="text-[#a89c88]">Osiągnięcia</div>
+                <div className="text-lg font-bold text-[#78b367]">
+                  {Object.keys(snap.achievements.unlocked).length}
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => engineRef.current?.continueAfterVictory()}
+                className="px-5 py-2.5 rounded-lg bg-[#e0a446] hover:bg-[#f0b758] text-[#1a140d] font-bold text-sm transition cursor-pointer"
+              >
+                Graj dalej
+              </button>
+              <button
+                type="button"
+                onClick={() => engineRef.current?.returnToTitleFromVictory()}
+                className="px-5 py-2.5 rounded-lg bg-[rgba(255,255,255,0.08)] hover:bg-[rgba(255,255,255,0.14)] border border-[rgba(255,255,255,0.18)] text-[#F5F0E6] font-semibold text-sm transition cursor-pointer"
+              >
+                Menu główne
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -7,7 +7,6 @@ import {
   CheckCircle2,
   Sparkles,
   ArrowUpCircle,
-  Lock,
 } from 'lucide-react';
 import type { HudSnapshot, InventoryTab, ItemId, RecipeGroup, UpgradeId } from '../game/types';
 import {
@@ -22,13 +21,10 @@ import {
   getRecipeIngredientRequiredCount,
 } from '../game/recipes';
 import { ACHIEVEMENTS } from '../game/achievements';
-import {
-  UPGRADE_BRANCHES,
-  UPGRADE_NODES,
-  canUnlockUpgrade,
-  computeUpgradeBonuses,
-} from '../game/upgrades';
+import { computeUpgradeBonuses } from '../game/upgrades';
 import { ItemIcon } from './ItemIcon';
+import { UpgradeTreeCanvas } from './UpgradeTreeCanvas';
+import { MechanicsPanel } from './MechanicsPanel';
 
 interface InventoryModalProps {
   snap: HudSnapshot;
@@ -166,7 +162,15 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-30 flex items-center justify-center bg-[rgba(12,10,8,0.62)] p-4">
-      <div className="w-full max-w-3xl bg-[rgba(22,19,16,0.96)] border border-[rgba(245,240,230,0.16)] rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]">
+      <div
+        className={`w-full bg-[rgba(22,19,16,0.96)] border border-[rgba(245,240,230,0.16)] rounded-2xl overflow-hidden shadow-2xl flex flex-col transition-all ${
+          snap.inventoryTab === 'upgrades'
+            ? 'max-w-[96vw] h-[90vh]'
+            : snap.inventoryTab === 'mechanics'
+            ? 'max-w-5xl max-h-[90vh]'
+            : 'max-w-3xl max-h-[90vh]'
+        }`}
+      >
         {/* Header + Tabs */}
         <div className="flex items-center justify-between gap-4 px-6 py-4 border-b border-[rgba(245,240,230,0.12)]">
           <div className="flex items-center gap-1 p-1 bg-[rgba(40,35,30,0.9)] rounded-lg">
@@ -214,6 +218,18 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                   +{snap.upgrades.skillPoints}
                 </span>
               )}
+            </button>
+            <button
+              type="button"
+              onClick={() => onSetTab('mechanics')}
+              className={`px-3.5 py-1.5 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 tabular-nums ${
+                snap.inventoryTab === 'mechanics'
+                  ? 'bg-[#E0A446] text-[#181512]'
+                  : 'text-[#B8AE9E] hover:text-[#F5F0E6]'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              Mechaniki (100)
             </button>
             <button
               type="button"
@@ -587,143 +603,10 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
             </p>
           </div>
         ) : snap.inventoryTab === 'upgrades' ? (
-          /* 4-Branch Upgrade Tree Tab */
-          <div className="p-6 overflow-y-auto brzeg-scroll flex flex-col gap-5">
-            {/* Level + XP Bar + Points Header */}
-            <div className="bg-[rgba(32,28,24,0.9)] border border-[rgba(245,240,230,0.12)] rounded-xl p-4 flex flex-col gap-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div className="flex items-center gap-2.5">
-                  <span className="px-2.5 py-1 rounded bg-[#E0A446]/20 border border-[#E0A446]/50 text-[#F7DC88] font-display font-semibold tabular-nums">
-                    Poziom {snap.upgrades.level}
-                  </span>
-                  <span className="text-[#F5F0E6] font-medium tabular-nums">
-                    Doświadczenie: {snap.upgrades.xp} / {snap.xpForNextLevel} PD
-                  </span>
-                </div>
-                <div className="flex items-center gap-3 tabular-nums">
-                  <span className="text-[#B8AE9E]">
-                    Odkryte wyspy:{' '}
-                    <strong className="text-[#7FD0F5]">{snap.discoveredIslands.length}/8</strong>
-                  </span>
-                  <span className="px-2.5 py-1 rounded bg-[rgba(40,35,30,0.95)] border border-[rgba(245,240,230,0.14)] text-[#F7DC88] font-semibold">
-                    {snap.isCreative
-                      ? 'Punkty: ∞ (Kreatywny)'
-                      : `Punkty ulepszeń: ${snap.upgrades.skillPoints}`}
-                  </span>
-                </div>
-              </div>
-              <div className="h-2 bg-[rgba(245,240,230,0.1)] rounded-md overflow-hidden">
-                <div
-                  className="h-full bg-[#E0A446] transition-all duration-200"
-                  style={{
-                    width: `${Math.max(
-                      2,
-                      Math.min(100, Math.round((snap.upgrades.xp / Math.max(1, snap.xpForNextLevel)) * 100))
-                    )}%`,
-                  }}
-                />
-              </div>
-              <p className="text-[11px] text-[#B8AE9E]">
-                Zdobywaj PD za ścinanie drzew, wydobycie rud, walkę, rzemiosło, ulepszanie łodzi i odkrywanie nowych wysp.
-              </p>
-            </div>
-
-            {/* 4 Branches */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {UPGRADE_BRANCHES.map((branch) => {
-                const nodes = UPGRADE_NODES.filter((n) => n.branch === branch.id).sort(
-                  (a, b) => a.tier - b.tier
-                );
-                return (
-                  <div
-                    key={branch.id}
-                    className="bg-[rgba(28,24,20,0.9)] border border-[rgba(245,240,230,0.11)] rounded-xl p-4 flex flex-col gap-3"
-                  >
-                    <div
-                      className="pl-3 border-l-2"
-                      style={{ borderColor: branch.accentHex }}
-                    >
-                      <h3 className="font-display text-sm font-semibold text-[#F5F0E6]">
-                        {branch.name}
-                      </h3>
-                      <p className="text-[11px] text-[#B8AE9E]">{branch.subtitle}</p>
-                    </div>
-
-                    <div className="flex flex-col gap-2.5">
-                      {nodes.map((node) => {
-                        const isUnlocked = snap.upgrades.unlocked.includes(node.id);
-                        const check = canUnlockUpgrade(snap.upgrades, node.id, snap.isCreative);
-                        const tierNumeral = node.tier === 1 ? 'I' : node.tier === 2 ? 'II' : 'III';
-                        return (
-                          <div
-                            key={node.id}
-                            className={`rounded-lg border p-3 flex flex-col gap-1.5 transition-colors ${
-                              isUnlocked
-                                ? 'bg-[rgba(224,164,70,0.12)] border-[#E0A446]/55'
-                                : check.ok
-                                ? 'bg-[rgba(40,35,30,0.88)] border-[rgba(245,240,230,0.2)]'
-                                : 'bg-[rgba(22,19,16,0.75)] border-[rgba(245,240,230,0.08)]'
-                            }`}
-                          >
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="flex items-center gap-2 min-w-0">
-                                {isUnlocked ? (
-                                  <CheckCircle2
-                                    className="w-4 h-4 shrink-0"
-                                    style={{ color: branch.accentHex }}
-                                  />
-                                ) : check.ok ? (
-                                  <ArrowUpCircle
-                                    className="w-4 h-4 shrink-0"
-                                    style={{ color: branch.accentHex }}
-                                  />
-                                ) : (
-                                  <Lock className="w-3.5 h-3.5 text-[#8E8578] shrink-0" />
-                                )}
-                                <span className="font-display text-xs font-semibold text-[#F5F0E6] truncate">
-                                  [{tierNumeral}] {node.name}
-                                </span>
-                              </div>
-                              <span className="text-[11px] tabular-nums text-[#E0A446] shrink-0 font-semibold">
-                                {isUnlocked
-                                  ? 'Aktywne'
-                                  : snap.isCreative
-                                  ? 'Darmowe'
-                                  : `${node.cost} pkt`}
-                              </span>
-                            </div>
-                            <p className="text-[11px] text-[#B8AE9E] leading-snug">
-                              {node.description}
-                            </p>
-                            <div className="flex items-center justify-between gap-2 pt-1">
-                              <span className="text-[11px] font-medium text-[#CBE8C2]">
-                                {node.bonusSummary}
-                              </span>
-                              {!isUnlocked && (
-                                <button
-                                  type="button"
-                                  disabled={!check.ok}
-                                  onClick={() => onUnlockUpgrade?.(node.id)}
-                                  title={check.ok ? 'Odblokuj ulepszenie' : check.reason}
-                                  className={`px-2.5 py-1 rounded text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
-                                    check.ok
-                                      ? 'bg-[#E0A446] hover:bg-[#EBB45B] text-[#181512] cursor-pointer'
-                                      : 'bg-[rgba(245,240,230,0.06)] text-[#8E8578] cursor-not-allowed'
-                                  }`}
-                                >
-                                  {check.ok ? 'Odblokuj' : check.reason ?? 'Zablokowane'}
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+          /* Interactive 2,000-node Unique Constellation Upgrade Tree */
+          <UpgradeTreeCanvas snap={snap} onUnlockUpgrade={onUnlockUpgrade} />
+        ) : snap.inventoryTab === 'mechanics' ? (
+          <MechanicsPanel snap={snap} />
         ) : (
           /* Achievements Tab */
           <div className="p-6 overflow-y-auto brzeg-scroll flex flex-col gap-4">

@@ -44,7 +44,8 @@ export function hasPieceVariants(type: BuildPieceType): boolean {
     type === 'dock' ||
     type === 'balcony' ||
     type === 'palisade' ||
-    type === 'ladder'
+    type === 'ladder' ||
+    type === 'stairs'
   );
 }
 
@@ -62,7 +63,8 @@ export const PIECE_LABELS: Record<BuildPieceType, string> = {
   dock: 'Pomost',
   trapdoor: 'Właz',
   floor: 'Podłoga',
-  ramp: 'Schody',
+  ramp: 'Rampa',
+  stairs: 'Schody',
   roof: 'Dach',
   balcony: 'Balkon',
   palisade: 'Palisada',
@@ -135,6 +137,12 @@ export const LADDER_VARIANT_LABELS: Record<PieceVariant, string> = {
   2: 'Drabina z podestem',
 };
 
+export const STAIRS_VARIANT_LABELS: Record<PieceVariant, string> = {
+  0: 'Schody z poręczą',
+  1: 'Schody otwarte',
+  2: 'Schody szerokie z balustradą',
+};
+
 export function getPieceVariantLabels(type: BuildPieceType): Record<PieceVariant, string> | null {
   if (type === 'fence') return FENCE_VARIANT_LABELS;
   if (type === 'grate') return GRATE_VARIANT_LABELS;
@@ -147,6 +155,7 @@ export function getPieceVariantLabels(type: BuildPieceType): Record<PieceVariant
   if (type === 'balcony') return BALCONY_VARIANT_LABELS;
   if (type === 'palisade') return PALISADE_VARIANT_LABELS;
   if (type === 'ladder') return LADDER_VARIANT_LABELS;
+  if (type === 'stairs') return STAIRS_VARIANT_LABELS;
   return null;
 }
 
@@ -167,6 +176,7 @@ export interface BuildPieceMaterials {
   handleMetal: THREE.MeshStandardMaterial;
   ghostValid: THREE.MeshStandardMaterial;
   ghostInvalid: THREE.MeshStandardMaterial;
+  blueprint: THREE.MeshStandardMaterial;
   editIdle: THREE.MeshBasicMaterial;
   editSelected: THREE.MeshBasicMaterial;
   dispose: () => void;
@@ -243,6 +253,16 @@ export function createBuildMaterials(textures: ProceduralTextures): BuildPieceMa
     depthWrite: false,
     roughness: 0.3,
   });
+  const blueprint = new THREE.MeshStandardMaterial({
+    color: '#46c8ff',
+    emissive: '#0c5b82',
+    emissiveIntensity: 0.58,
+    transparent: true,
+    opacity: 0.42,
+    depthWrite: false,
+    roughness: 0.25,
+    wireframe: false,
+  });
   const editIdle = new THREE.MeshBasicMaterial({
     color: '#3b9ed8',
     transparent: true,
@@ -270,6 +290,7 @@ export function createBuildMaterials(textures: ProceduralTextures): BuildPieceMa
     handleMetal,
     ghostValid,
     ghostInvalid,
+    blueprint,
     editIdle,
     editSelected,
     dispose: () => {
@@ -284,6 +305,7 @@ export function createBuildMaterials(textures: ProceduralTextures): BuildPieceMa
       handleMetal.dispose();
       ghostValid.dispose();
       ghostInvalid.dispose();
+      blueprint.dispose();
       editIdle.dispose();
       editSelected.dispose();
     },
@@ -635,15 +657,18 @@ export function rebuildPieceVisual(
   group.position.set(origin.x, origin.y, origin.z);
   group.rotation.set(0, origin.rotY, 0);
 
+  const isBp = !isGhost && Boolean(data.isBlueprint);
   const mainMat = isGhost
     ? ghostValid
       ? mats.ghostValid
       : mats.ghostInvalid
+    : isBp
+    ? mats.blueprint
     : mats[data.material];
 
   const tagMesh = (mesh: THREE.Mesh, kind: 'build' | 'door' | 'window_slot' = 'build', extra?: Record<string, unknown>) => {
-    mesh.castShadow = !isGhost && kind !== 'window_slot';
-    mesh.receiveShadow = !isGhost && kind !== 'window_slot';
+    mesh.castShadow = !isGhost && !isBp && kind !== 'window_slot';
+    mesh.receiveShadow = !isGhost && !isBp && kind !== 'window_slot';
     if (!isGhost) {
       mesh.userData = {
         ...mesh.userData,
@@ -1997,6 +2022,87 @@ export function rebuildPieceVisual(
         }
       }
     }
+  } else if (data.type === 'stairs') {
+    const variant: PieceVariant = data.variant ?? 0;
+    const trimMat = data.material === 'metal' ? mats.handleMetal : mats.trimWood;
+    const stepCount = variant === 2 ? 10 : 8;
+    const stepW = variant === 2 ? CELL_W - 0.14 : CELL_W - 0.56;
+    const stepD = CELL_W / stepCount;
+    const isClosedRiser = variant !== 1;
+
+    for (let i = 0; i < stepCount; i++) {
+      const fTop = (i + 1) / stepCount;
+      const treadY = fTop * CELL_H;
+      const zCenter = CELL_W / 2 - (i + 0.5) * stepD;
+
+      // Solid overhanging tread plank/slab
+      const tread = new THREE.Mesh(
+        new THREE.BoxGeometry(stepW, 0.14, stepD + 0.08),
+        mainMat
+      );
+      tread.position.set(0, treadY - 0.05, zCenter - 0.02);
+      tagMesh(tread);
+      group.add(tread);
+
+      if (isClosedRiser) {
+        // Solid riser filling height underneath each step (closed staircase look)
+        const riserH = treadY - 0.08;
+        const riser = new THREE.Mesh(
+          new THREE.BoxGeometry(stepW - 0.04, riserH, stepD * 0.96),
+          variant === 2 && i % 2 === 0 ? trimMat : mainMat
+        );
+        riser.position.set(0, riserH * 0.5, zCenter);
+        tagMesh(riser);
+        group.add(riser);
+      } else {
+        // Open-riser architectural floating step lip
+        const nosing = new THREE.Mesh(
+          new THREE.BoxGeometry(stepW + 0.04, 0.06, 0.09),
+          trimMat
+        );
+        nosing.position.set(0, treadY - 0.03, zCenter + stepD * 0.5 + 0.01);
+        tagMesh(nosing);
+        group.add(nosing);
+      }
+    }
+
+    // Twin diagonal structural stringers (policzki schodów)
+    const slopeLen = Math.hypot(CELL_W, CELL_H);
+    const slopeAngle = Math.atan2(CELL_H, CELL_W);
+    for (const sx of [-stepW / 2 - 0.05, stepW / 2 + 0.05]) {
+      const stringer = new THREE.Mesh(
+        new THREE.BoxGeometry(0.14, 0.34, slopeLen + 0.12),
+        trimMat
+      );
+      stringer.position.set(sx, CELL_H / 2 - 0.06, 0);
+      stringer.rotation.x = slopeAngle;
+      tagMesh(stringer);
+      group.add(stringer);
+
+      // Handrails & balusters on variant 0 (classic) & variant 2 (grand wide)
+      if (!isGhost && variant !== 1) {
+        const railH = variant === 2 ? 1.05 : 0.92;
+        const handrail = new THREE.Mesh(
+          new THREE.BoxGeometry(0.11, 0.09, slopeLen + 0.16),
+          trimMat
+        );
+        handrail.position.set(sx, CELL_H / 2 + railH, 0);
+        handrail.rotation.x = slopeAngle;
+        tagMesh(handrail);
+        group.add(handrail);
+
+        // Bottom, middle, and top vertical newel posts
+        for (const pf of [0.06, 0.36, 0.66, 0.94]) {
+          const post = new THREE.Mesh(
+            new THREE.BoxGeometry(0.12, railH + 0.08, 0.12),
+            mainMat
+          );
+          post.position.set(sx, pf * CELL_H + railH * 0.5, CELL_W / 2 - pf * CELL_W);
+          tagMesh(post);
+          group.add(post);
+        }
+      }
+    }
   } else if (data.type === 'roof') {
     const geo = buildRoofGeometry(data.editMask);
     const mesh = new THREE.Mesh(geo, mainMat);
@@ -2459,6 +2565,17 @@ export function sampleBuildSupportHeight(
       if (topY <= footY + maxStepUp + 0.35 && topY > best) {
         best = topY;
       }
+    } else if (d.type === 'stairs') {
+      const f = THREE.MathUtils.clamp((CELL_W / 2 - lz) / CELL_W, 0, 1);
+      const stepCount = (d.variant ?? 0) === 2 ? 10 : 8;
+      // Smooth hybrid climb between exact step height and linear ramp so feet glide smoothly
+      const stepIdx = Math.min(stepCount - 1, Math.floor(f * stepCount));
+      const stepY = ((stepIdx + 1) / stepCount) * CELL_H;
+      const smoothY = f * CELL_H + 0.08;
+      const topY = baseY + THREE.MathUtils.lerp(stepY, smoothY, 0.62);
+      if (topY <= footY + maxStepUp + 0.45 && topY > best) {
+        best = topY;
+      }
     } else if (d.type === 'roof') {
       const raised = d.editMask.filter(Boolean).length;
       const u = THREE.MathUtils.clamp((lx + CELL_W / 2) / CELL_W, 0, 1);
@@ -2494,13 +2611,14 @@ export function resolveWallCollisions(
   radius: number,
   playerHeight: number
 ): void {
-  const halfT = WALL_THICK / 2 + radius;
+  const halfT = WALL_THICK / 2 + radius + 0.05;
   const tileW = CELL_W / 3;
   const tileH = CELL_H / 3;
 
-  for (let pass = 0; pass < 2; pass++) {
+  for (let pass = 0; pass < 3; pass++) {
     for (const v of pieces) {
       const d = v.data;
+      if (d.isBlueprint) continue;
 
       if (d.type === 'pillar') {
         const baseY = getPieceBaseY(d);
@@ -2619,9 +2737,9 @@ export function resolveWallCollisions(
           : d.type === 'palisade'
           ? CELL_H + 0.25
           : CELL_H;
-      if (pos.y + playerHeight < baseY + 0.1 || pos.y > baseY + maxEdgeH - 0.1) continue;
+      if (pos.y + playerHeight < baseY + 0.05 || pos.y > baseY + maxEdgeH - 0.04) continue;
 
-      const alongX = d.rotation === 0;
+      const alongX = d.rotation % 2 === 0;
       const originX = d.gx * CELL_W + (alongX ? CELL_W / 2 : 0);
       const originZ = d.gz * CELL_W + (alongX ? 0 : CELL_W / 2);
 
@@ -2751,7 +2869,7 @@ export function resolveWallCollisions(
           if (d.editMask[idx] && !hasGlass) continue;
           const rMin = baseY + (2 - row) * tileH;
           const rMax = rMin + tileH;
-          if (pos.y + playerHeight > rMin + 0.15 && pos.y < rMax - 0.15) {
+          if (pos.y + playerHeight > rMin + 0.04 && pos.y < rMax - 0.04) {
             blocked = true;
             break;
           }

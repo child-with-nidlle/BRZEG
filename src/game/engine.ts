@@ -33,6 +33,7 @@ import type {
   PlaceableBuildId,
   PvpTeam,
   SaveSlotMeta,
+  SkeletonType,
   StationData,
   StationType,
   SurvivalPropData,
@@ -121,6 +122,7 @@ import {
   normalizeUpgradeTreeState,
   type UpgradeBonuses,
 } from './upgrades';
+import { createInitialMechanicsState, type LiveMechanicsState } from './mechanics';
 import { sound } from './audio';
 import { createProceduralTextures, type ProceduralTextures } from './textures';
 import {
@@ -167,6 +169,27 @@ import {
   type BuildPieceVisual,
 } from './building';
 import {
+  DRAGON_ISLANDS,
+  DRAGON_PATH,
+  FLOATING_ISLAND,
+  KRAKEN_ARENA,
+  MONSTRUM_ARENA,
+  TENTACLE_ROLE_LABELS,
+  createFloatingIsland,
+  createJapaneseDragon,
+  createKraken,
+  createMonstrum,
+  createTitanHeartDropMesh,
+  disposeTitanGroup,
+  rollTentacleRole,
+  type DragonState,
+  type FloatingIslandVisual,
+  type KrakenState,
+  type MonstrumState,
+  type TitanId,
+} from './titans';
+import { animateHeldWeapon, createNewHeldWeaponMesh, isNewHeldWeapon } from './heldWeapons';
+import {
   createAnimalVisual,
   createArrowProjectileMesh,
   createBloodDecalVisual,
@@ -195,6 +218,7 @@ import {
   createTreasureChestVisual,
   createTreasureXMarkerVisual,
   disposePropGroup,
+  getBoatCombatBounds,
   getBoatDeckMetrics,
   syncBoatCannons,
   syncBoatDeckBuilds,
@@ -367,6 +391,7 @@ interface ArrowProjectile {
   life: number;
   damage: number;
   kind: 'arrow' | 'arrow_fire' | 'arrow_obsidian';
+  fromSkeleton?: boolean;
 }
 
 interface CannonballProjectile {
@@ -493,7 +518,13 @@ export class BrzegEngine {
     life: number;
     damage: number;
     fromPirate: boolean;
+    gravity?: number;
+    aoeRadius?: number;
+    isFlare?: boolean;
+    isFlame?: boolean;
+    sparkColor?: string;
   }[] = [];
+  private teslaBeams: { mesh: THREE.Mesh; life: number; maxLife: number }[] = [];
   private pistolCooldown = 0;
   private treasureHunt: { id: string; label: string; x: number; z: number; marker: THREE.Group } | null = null;
   private activeSaveSlot = 0;
@@ -603,6 +634,7 @@ export class BrzegEngine {
   // Water shader uniforms
   private waterUniforms = {
     uTime: { value: 0 },
+    uStorm: { value: 0 },
   };
   private elapsedSeconds = 0;
 
@@ -612,6 +644,10 @@ export class BrzegEngine {
   private currentHandKey = '';
   private swingTimer = 0;
   private walkBobPhase = 0;
+  private isCrouching = false;
+  private isDoubleShiftSprinting = false;
+  private lastShiftTapTime = 0;
+  private crouchCamOffset = 0;
 
   // Fishing
   private fishingState: 'idle' | 'casting' | 'waiting' | 'bite' = 'idle';
@@ -726,6 +762,61 @@ export class BrzegEngine {
   private meleeComboTimer = 0;
   private lastBloodMoonDay = 0;
   private isBloodMoon = false;
+  private mechanics: LiveMechanicsState = createInitialMechanicsState();
+  private peacefulNightNotified = false;
+  private bpBuildSoundTimer = 0;
+  private kraken: KrakenState | null = null;
+  private monstrum: MonstrumState | null = null;
+  private dragon: DragonState | null = null;
+  private titanProjectiles: {
+    mesh: THREE.Mesh;
+    pos: THREE.Vector3;
+    vel: THREE.Vector3;
+    life: number;
+    damage: number;
+    kind: 'bone_orb' | 'meteor';
+    label: string;
+    radius: number;
+  }[] = [];
+  private titanHazards: {
+    mesh: THREE.Mesh;
+    x: number;
+    y: number;
+    z: number;
+    radius: number;
+    life: number;
+    maxLife: number;
+    damagePerSec: number;
+    kind: 'blood_trail' | 'fire_patch';
+    tickTimer: number;
+  }[] = [];
+  private titanShockwaves: {
+    mesh: THREE.Mesh;
+    radius: number;
+    maxRadius: number;
+    life: number;
+    maxLife: number;
+  }[] = [];
+  private stormDistortion = 0;
+  private burningTimer = 0;
+  private burningTick = 0;
+  private titanRoarCooldown = 0;
+  private floatingIsland: FloatingIslandVisual | null = null;
+  private altarHeartsPlaced = new Set<TitanId>();
+  private titanHeartDrops: {
+    id: TitanId;
+    group: THREE.Group;
+    x: number;
+    y: number;
+    z: number;
+    bobPhase: number;
+  }[] = [];
+  private deathDebris: {
+    mesh: THREE.Mesh;
+    vel: THREE.Vector3;
+    life: number;
+    maxLife: number;
+  }[] = [];
   private raycaster = new THREE.Raycaster();
 
   // Loop
@@ -860,21 +951,23 @@ export class BrzegEngine {
     this.oceanFloorMesh.receiveShadow = true;
     this.scene.add(this.oceanFloorMesh);
 
-    const waterGeo = new THREE.PlaneGeometry(6800, 6800, 220, 220);
+    const waterGeo = new THREE.PlaneGeometry(6800, 6800, 280, 280);
     waterGeo.rotateX(-Math.PI / 2);
     const waterMat = new THREE.MeshStandardMaterial({
       color: '#ffffff',
-      roughness: 0.14,
-      metalness: 0.22,
+      roughness: 0.11,
+      metalness: 0.28,
       transparent: true,
-      opacity: 0.86,
+      opacity: 0.88,
       side: THREE.DoubleSide,
     });
     waterMat.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = this.waterUniforms.uTime;
+      shader.uniforms.uStorm = this.waterUniforms.uStorm;
       shader.vertexShader =
         `
         uniform float uTime;
+        uniform float uStorm;
         varying vec3 vWaterWorld;
         varying float vWaveH;
         ` +
@@ -884,11 +977,20 @@ export class BrzegEngine {
             `
             #include <beginnormal_vertex>
             vec4 wpN = modelMatrix * vec4(position, 1.0);
-            float dWx = cos(wpN.x * 0.17 + uTime * 1.35) * 0.11 * 0.17
-                      + cos((wpN.x + wpN.z) * 0.11 + uTime * 0.75) * 0.06 * 0.11;
-            float dWz = -sin(wpN.z * 0.21 - uTime * 1.1) * 0.09 * 0.21
-                      + cos((wpN.x + wpN.z) * 0.11 + uTime * 0.75) * 0.06 * 0.11;
-            objectNormal = normalize(vec3(-dWx * 2.2, 1.0, -dWz * 2.2));
+            float sAmp = 1.0 + uStorm * 0.9;
+            float dWx = (
+              cos(wpN.x * 0.14 + wpN.z * 0.05 + uTime * 1.45) * 0.18 * 0.14
+              + sin(wpN.z * 0.18 - wpN.x * 0.07 - uTime * 1.18) * 0.14 * 0.07
+              + cos((wpN.x + wpN.z) * 0.095 + uTime * 0.85) * 0.11 * 0.095
+              + cos((wpN.x * 0.27 - wpN.z * 0.22) + uTime * 2.15) * 0.055 * 0.27
+            ) * sAmp;
+            float dWz = (
+              cos(wpN.x * 0.14 + wpN.z * 0.05 + uTime * 1.45) * 0.18 * 0.05
+              - sin(wpN.z * 0.18 - wpN.x * 0.07 - uTime * 1.18) * 0.14 * 0.18
+              + cos((wpN.x + wpN.z) * 0.095 + uTime * 0.85) * 0.11 * 0.095
+              - cos((wpN.x * 0.27 - wpN.z * 0.22) + uTime * 2.15) * 0.055 * 0.22
+            ) * sAmp;
+            objectNormal = normalize(vec3(-dWx * 3.1, 1.0, -dWz * 3.1));
             `
           )
           .replace(
@@ -896,9 +998,14 @@ export class BrzegEngine {
             `
             #include <begin_vertex>
             vec4 wpV = modelMatrix * vec4(position, 1.0);
-            float wH = sin(wpV.x * 0.17 + uTime * 1.35) * 0.11
-                     + cos(wpV.z * 0.21 - uTime * 1.1) * 0.09
-                     + sin((wpV.x + wpV.z) * 0.11 + uTime * 0.75) * 0.06;
+            float sAmpV = 1.0 + uStorm * 0.9;
+            float w1 = sin(wpV.x * 0.14 + wpV.z * 0.05 + uTime * 1.45);
+            float w2 = cos(wpV.z * 0.18 - wpV.x * 0.07 - uTime * 1.18);
+            float w3 = sin((wpV.x + wpV.z) * 0.095 + uTime * 0.85);
+            float w4 = sin((wpV.x * 0.27 - wpV.z * 0.22) + uTime * 2.15);
+            float rawW = w1 * 0.18 + w2 * 0.14 + w3 * 0.11 + w4 * 0.055;
+            float sharpW = rawW + (rawW > 0.0 ? rawW * rawW * 0.42 : 0.0);
+            float wH = sharpW * sAmpV;
             transformed.y += wH;
             vWaveH = wH;
             vWaterWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;
@@ -908,6 +1015,7 @@ export class BrzegEngine {
       shader.fragmentShader =
         `
         uniform float uTime;
+        uniform float uStorm;
         varying vec3 vWaterWorld;
         varying float vWaveH;
         ` +
@@ -946,24 +1054,58 @@ export class BrzegEngine {
           );
           float coastMask = max(
             max(
-              1.0 - smoothstep(82.0, 128.0, dStarter),
+              1.0 - smoothstep(82.0, 145.0, dStarter),
               max(
-                max(1.0 - smoothstep(74.0, 118.0, dMountain), 1.0 - smoothstep(84.0, 130.0, dSunlands)),
-                max(1.0 - smoothstep(76.0, 120.0, dVolcanic), 1.0 - smoothstep(80.0, 125.0, dJungle))
+                max(1.0 - smoothstep(74.0, 134.0, dMountain), 1.0 - smoothstep(84.0, 148.0, dSunlands)),
+                max(1.0 - smoothstep(76.0, 136.0, dVolcanic), 1.0 - smoothstep(80.0, 140.0, dJungle))
               )
             ),
             max(
-              1.0 - smoothstep(78.0, 122.0, dSwamp),
-              max(1.0 - smoothstep(74.0, 118.0, dCrystal), 1.0 - smoothstep(76.0, 120.0, dRuins))
+              1.0 - smoothstep(78.0, 138.0, dSwamp),
+              max(1.0 - smoothstep(74.0, 134.0, dCrystal), 1.0 - smoothstep(76.0, 136.0, dRuins))
             )
           );
           float shallowMask = max(lakeMask, coastMask);
-          vec3 deepCol = vec3(0.08, 0.31, 0.45);
-          vec3 shallowCol = vec3(0.29, 0.67, 0.72);
+          vec3 deepCol = mix(vec3(0.05, 0.24, 0.40), vec3(0.04, 0.14, 0.24), uStorm);
+          vec3 shallowCol = mix(vec3(0.22, 0.68, 0.72), vec3(0.16, 0.44, 0.50), uStorm);
           vec3 baseWater = mix(deepCol, shallowCol, shallowMask);
-          float crest = smoothstep(0.11, 0.24, vWaveH);
-          float shimmer = 0.5 + 0.5 * sin(vWaterWorld.x * 0.9 + vWaterWorld.z * 0.7 + uTime * 2.4);
-          baseWater = mix(baseWater, vec3(0.78, 0.93, 0.96), crest * 0.28 + crest * shimmer * 0.16);
+
+          // Animated shallow underwater caustics shimmer
+          float c1 = sin(vWaterWorld.x * 0.55 + uTime * 1.9 + sin(vWaterWorld.z * 0.42 - uTime * 1.3));
+          float c2 = cos(vWaterWorld.z * 0.62 - uTime * 1.6 + cos(vWaterWorld.x * 0.38 + uTime * 1.1));
+          float caustic = smoothstep(0.55, 1.0, (c1 + c2) * 0.5) * shallowMask;
+          baseWater += vec3(0.16, 0.30, 0.28) * caustic * (1.0 - uStorm * 0.5);
+
+          // Scrolling fine micro-ripples & sun sparkle glint
+          float r1 = sin(vWaterWorld.x * 1.35 + vWaterWorld.z * 0.92 + uTime * 2.8);
+          float r2 = cos(vWaterWorld.x * 0.88 - vWaterWorld.z * 1.48 - uTime * 2.3);
+          float rippleGlint = pow(max(0.0, r1 * r2), 6.0);
+          baseWater += vec3(0.65, 0.88, 0.95) * rippleGlint * 0.22;
+
+          // Dynamic whitecap wave crests (much stronger in storms & Kraken fight)
+          float crestThreshold = mix(0.22, 0.16, uStorm);
+          float crest = smoothstep(crestThreshold, crestThreshold + 0.24, vWaveH);
+          float foamBreak = 0.62 + 0.38 * sin(vWaterWorld.x * 1.8 - vWaterWorld.z * 1.5 + uTime * 3.1);
+          float crestFoam = crest * foamBreak * mix(0.45, 0.85, uStorm);
+
+          // Animated shoreline surf foam band pulsing along island coasts
+          float minD = min(
+            min(min(dStarter, dMountain), min(dSunlands, dVolcanic)),
+            min(min(dJungle, dSwamp), min(dCrystal, dRuins))
+          );
+          float surfWave = 0.5 + 0.5 * sin(minD * 0.55 - uTime * 2.4 + r1 * 0.9);
+          float surfBand = smoothstep(0.72, 0.98, coastMask) * (1.0 - smoothstep(0.95, 1.0, coastMask));
+          float shoreFoam = surfBand * surfWave * 0.55;
+
+          float totalFoam = clamp(crestFoam + shoreFoam, 0.0, 0.92);
+          baseWater = mix(baseWater, vec3(0.88, 0.96, 1.0), totalFoam);
+
+          // Fresnel grazing sky-sheen reflection
+          vec3 viewDirW = normalize(cameraPosition - vWaterWorld);
+          float fresnel = pow(1.0 - max(dot(viewDirW, vec3(0.0, 1.0, 0.0)), 0.0), 3.0);
+          vec3 skyTint = mix(vec3(0.48, 0.72, 0.88), vec3(0.28, 0.38, 0.46), uStorm);
+          baseWater = mix(baseWater, skyTint, fresnel * 0.42);
+
           diffuseColor.rgb *= baseWater;
           `
         );
@@ -2022,6 +2164,8 @@ export class BrzegEngine {
     this.meleeComboTimer = 0;
     this.lastBloodMoonDay = 0;
     this.isBloodMoon = false;
+    this.mechanics = createInitialMechanicsState();
+    this.peacefulNightNotified = false;
     this.chatOpen = false;
     this.camera.fov = 72;
     this.camera.updateProjectionMatrix();
@@ -2043,6 +2187,7 @@ export class BrzegEngine {
     this.spawnSharks();
     this.pirateShipsDefeated = 0;
     this.spawnPirateShips();
+    this.spawnTitans();
 
     // Reset all trees, ores & flora to full
     for (const t of this.trees) {
@@ -2514,7 +2659,8 @@ export class BrzegEngine {
 
   private grantXp(amount: number): void {
     if (amount <= 0) return;
-    this.upgrades.xp += Math.round(amount);
+    const xpMult = this.getUpgradeBonuses().xpGainMult;
+    this.upgrades.xp += Math.max(1, Math.round(amount * xpMult));
     let leveled = false;
     while (this.upgrades.xp >= getXpRequiredForLevel(this.upgrades.level)) {
       this.upgrades.xp -= getXpRequiredForLevel(this.upgrades.level);
@@ -3094,6 +3240,7 @@ export class BrzegEngine {
       this.spawnTreasureChests();
       this.spawnSharks();
       this.spawnPirateShips();
+      this.spawnTitans();
 
       return true;
     } catch {
@@ -4407,6 +4554,8 @@ export class BrzegEngine {
       this.mouseDownRight = false;
       this.isBlocking = false;
       this.isSpyglassZoom = false;
+      this.isCrouching = false;
+      this.isDoubleShiftSprinting = false;
     }
     this.emitSnapshot();
   }
@@ -4434,6 +4583,18 @@ export class BrzegEngine {
         this.setChatOpen(false);
       }
       return;
+    }
+    if (this.screen === 'playing' && (code === 'ShiftLeft' || code === 'ShiftRight')) {
+      const now = performance.now();
+      if (now - this.lastShiftTapTime <= 340) {
+        this.isDoubleShiftSprinting = true;
+        this.isCrouching = false;
+      } else {
+        this.isCrouching = true;
+        this.isDoubleShiftSprinting = false;
+      }
+      this.lastShiftTapTime = now;
+      this.emitSnapshot();
     }
 
     if (this.screen === 'dead') return;
@@ -4579,6 +4740,7 @@ export class BrzegEngine {
       code === 'Backslash' ||
       code === 'KeyX' ||
       code === 'KeyC' ||
+      code === 'Backquote' ||
       code === 'KeyV'
     ) {
       const map: Record<string, BuildPieceType> = {
@@ -4599,6 +4761,7 @@ export class BrzegEngine {
         Backslash: 'ladder',
         KeyX: 'floor',
         KeyC: 'ramp',
+        Backquote: 'stairs',
         KeyV: 'roof',
       };
       this.setBuildPiece(map[code]);
@@ -4769,6 +4932,17 @@ export class BrzegEngine {
 
   private handleKeyUp(e: KeyboardEvent): void {
     this.keys.delete(e.code);
+    if (
+      (e.code === 'ShiftLeft' || e.code === 'ShiftRight') &&
+      !this.keys.has('ShiftLeft') &&
+      !this.keys.has('ShiftRight')
+    ) {
+      if (this.isCrouching || this.isDoubleShiftSprinting) {
+        this.isCrouching = false;
+        this.isDoubleShiftSprinting = false;
+        this.emitSnapshot();
+      }
+    }
   }
 
   private handleMouseMove(e: MouseEvent): void {
@@ -4842,7 +5016,9 @@ export class BrzegEngine {
       if (
         held &&
         ITEMS[held.itemId].category === 'weapon' &&
-        held.itemId !== 'bow'
+        held.itemId !== 'bow' &&
+        held.itemId !== 'pirate_pistol' &&
+        !['bow', 'crossbow', 'pistol', 'war_machine'].includes(ITEMS[held.itemId].weaponKind ?? '')
       ) {
         this.isBlocking = true;
         this.blockStartElapsed = this.elapsedSeconds;
@@ -4928,6 +5104,7 @@ export class BrzegEngine {
         'ladder',
         'floor',
         'ramp',
+        'stairs',
         'roof',
       ];
       const idx = (order.indexOf(this.buildPiece) + dir + order.length) % order.length;
@@ -4961,6 +5138,10 @@ export class BrzegEngine {
     for (const o of this.ores) {
       if (o.remaining > 0) list.push(o.mesh);
     }
+    if (this.kraken?.alive) list.push(this.kraken.root);
+    if (this.monstrum?.alive) list.push(this.monstrum.root);
+    if (this.dragon?.alive) list.push(this.dragon.root);
+    if (this.floatingIsland) list.push(this.floatingIsland.root);
     for (const t of this.trees) {
       if (t.state !== 'removed') list.push(t.root);
     }
@@ -5303,7 +5484,9 @@ export class BrzegEngine {
 
   private getWoodPower(): number {
     const held = this.slots[this.selectedHotbar];
-    const gatherMult = this.getUpgradeBonuses().gatherMult;
+    const b = this.getUpgradeBonuses();
+    const isRain = this.weather === 'rain' || this.weather === 'storm';
+    const gatherMult = b.gatherMult * (isRain ? b.rainGatherMult : 1);
     const base =
       held && ITEMS[held.itemId].woodPower
         ? ITEMS[held.itemId].woodPower!
@@ -5315,7 +5498,9 @@ export class BrzegEngine {
 
   private getRockPower(): number {
     const held = this.slots[this.selectedHotbar];
-    const gatherMult = this.getUpgradeBonuses().gatherMult;
+    const b = this.getUpgradeBonuses();
+    const isRain = this.weather === 'rain' || this.weather === 'storm';
+    const gatherMult = b.gatherMult * (isRain ? b.rainGatherMult : 1);
     const base =
       held && ITEMS[held.itemId].rockPower
         ? ITEMS[held.itemId].rockPower!
@@ -5334,9 +5519,15 @@ export class BrzegEngine {
     const inWater = this.activeBoatId === null && this.playerPos.y < waterY - 0.55;
     const isAirborne = !this.onGround && !inWater && this.activeBoatId === null;
     const isSprinting =
-      (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) &&
+      this.isDoubleShiftSprinting &&
       this.keys.has('KeyW') &&
       this.stamina > 5;
+    const held = this.slots[this.selectedHotbar];
+    if (held && ITEMS[held.itemId].lifestealHit) {
+      const healAmt = ITEMS[held.itemId].lifestealHit!;
+      this.hp = Math.min(this.getMaxHp(), this.hp + healAmt);
+      this.spawnParticles(hitPoint, '#b366ff', 4);
+    }
     this.meleeCombo = (this.meleeCombo + 1) % 3;
     this.meleeComboTimer = 2.4;
     const isComboFinisher = this.meleeCombo === 0;
@@ -5361,14 +5552,26 @@ export class BrzegEngine {
     }
 
     // Bow ranged shooting (works both on land & from boat)
-    if (held?.itemId === 'bow') {
+    if (held && (held.itemId === 'bow' || ITEMS[held.itemId].weaponKind === 'bow')) {
       if (!isInitialClick || this.harvestCooldown > 0) return;
       this.fireBowArrow();
       return;
     }
 
-    // Pirate pistol shooting (works both on land & from boat)
-    if (held?.itemId === 'pirate_pistol') {
+    // Crossbow ranged shooting
+    if (held && ITEMS[held.itemId].weaponKind === 'crossbow') {
+      if (!isInitialClick || this.harvestCooldown > 0) return;
+      this.fireCrossbowBolt(held.itemId);
+      return;
+    }
+
+    // Pirate pistol, firearms & war machines (works both on land & from boat)
+    if (
+      held &&
+      (held.itemId === 'pirate_pistol' ||
+        ITEMS[held.itemId].weaponKind === 'pistol' ||
+        ITEMS[held.itemId].weaponKind === 'war_machine')
+    ) {
       if (!isInitialClick) return;
       this.firePiratePistol();
       return;
@@ -5400,15 +5603,22 @@ export class BrzegEngine {
       }
       if (this.harvestCooldown > 0) return;
       const baseDmg = Math.max(1, Math.round(this.getWeaponPower() * this.getStrengthMult()));
-      const directMob = this.findBestMeleeTarget(4.2);
+      const boatReach = Math.max(4.2, this.getWeaponReach());
+      const directMob = this.findBestMeleeTarget(boatReach);
       if (directMob) {
-        this.swingTimer = 0.24;
+        this.swingTimer = held?.itemId === 'weapon_katana' ? 0.16 : 0.24;
         this.swingTick++;
-        this.harvestCooldown = 0.28 / this.getTaskSpeedMult();
+        this.harvestCooldown = (held?.itemId === 'weapon_katana' ? 0.18 : 0.28) / this.getTaskSpeedMult();
         if (held && ITEMS[held.itemId].swordDamage) {
           sound.playSwordSwing();
         }
-        const mod = this.applyMeleeAttackModifiers(baseDmg, directMob.point);
+        const rawBonus =
+          held?.itemId === 'weapon_trident' && directMob.kind === 'shark'
+            ? 1.35
+            : held?.itemId === 'weapon_warhammer' && directMob.kind === 'skeleton'
+            ? 1.2
+            : 1;
+        const mod = this.applyMeleeAttackModifiers(Math.round(baseDmg * rawBonus), directMob.point);
         if (directMob.kind === 'skeleton') this.attackSkeleton(directMob.entity, directMob.point, mod.dmg, mod.isCrit);
         else if (directMob.kind === 'animal') this.attackAnimal(directMob.entity, directMob.point, mod.dmg, mod.isCrit);
         else if (directMob.kind === 'livestock') this.attackLivestock(directMob.entity, directMob.point, mod.dmg, mod.isCrit);
@@ -5435,9 +5645,14 @@ export class BrzegEngine {
       if (held && ITEMS[held.itemId].swordDamage) {
         sound.playSwordSwing();
       }
-      const hit = this.raycastCenter(INTERACT_RANGE + 0.8, this.getInteractableTargets(true));
+      const hit = this.raycastCenter(INTERACT_RANGE + 1.8, this.getInteractableTargets(true));
       if (hit && !this.isRayBlockedByObstacle(this.camera.position, hit.point)) {
         const k = hit.object.userData.kind as string | undefined;
+        if (k === 'titan') {
+          const mod = this.applyMeleeAttackModifiers(baseDmg, hit.point);
+          this.handleTitanHitObject(hit.object, hit.point, mod.dmg);
+          return;
+        }
         if (k === 'skeleton') {
           const sk = this.skeletons.get(hit.object.userData.skeletonId as string);
           if (sk) {
@@ -5631,9 +5846,10 @@ export class BrzegEngine {
     const reach = this.getWeaponReach();
     const taskMult = this.getTaskSpeedMult();
     const strengthScaledDmg = Math.max(1, Math.round(this.getWeaponPower() * this.getStrengthMult()));
-    this.swingTimer = 0.24;
+    const isKatana = held?.itemId === 'weapon_katana';
+    this.swingTimer = isKatana ? 0.16 : 0.24;
     this.swingTick++;
-    this.harvestCooldown = (isSword ? 0.29 : 0.27) / taskMult;
+    this.harvestCooldown = (isKatana ? 0.18 : isSword ? 0.29 : 0.27) / taskMult;
 
     if (isSpear) {
       sound.playSpearThrust();
@@ -5644,7 +5860,13 @@ export class BrzegEngine {
     // Check swept front melee hit-capsule (occlusion-verified against walls, rocks & terrain)
     const meleeTarget = this.findBestMeleeTarget(reach);
     if (meleeTarget) {
-      const mod = this.applyMeleeAttackModifiers(strengthScaledDmg, meleeTarget.point);
+      const targetMult =
+        held?.itemId === 'weapon_trident' && meleeTarget.kind === 'shark'
+          ? 1.35
+          : held?.itemId === 'weapon_warhammer' && meleeTarget.kind === 'skeleton'
+          ? 1.2
+          : 1;
+      const mod = this.applyMeleeAttackModifiers(Math.round(strengthScaledDmg * targetMult), meleeTarget.point);
       if (meleeTarget.kind === 'skeleton') {
         this.attackSkeleton(meleeTarget.entity, meleeTarget.point, mod.dmg, mod.isCrit);
       } else if (meleeTarget.kind === 'animal') {
@@ -5777,6 +5999,23 @@ export class BrzegEngine {
   }
 
   private handleInteractKey(): void {
+    // Fairy Altar heart sacrifice on the Floating Sky Island
+    const distAltar = Math.hypot(
+      this.playerPos.x - FLOATING_ISLAND.x,
+      this.playerPos.z - FLOATING_ISLAND.z
+    );
+    if (distAltar <= 9.5 && Math.abs(this.playerPos.y - FLOATING_ISLAND.y) <= 5.5) {
+      this.tryOfferHeartsToFairyAltar();
+      return;
+    }
+    // Collect any nearby dropped Titan Heart
+    for (let i = this.titanHeartDrops.length - 1; i >= 0; i--) {
+      const hd = this.titanHeartDrops[i];
+      if (Math.hypot(this.playerPos.x - hd.x, this.playerPos.z - hd.z) <= 6.5) {
+        this.collectTitanHeartDrop(i);
+        return;
+      }
+    }
     if (
       this.treasureHunt &&
       Math.hypot(this.playerPos.x - this.treasureHunt.x, this.playerPos.z - this.treasureHunt.z) <= 6.5
@@ -6823,9 +7062,9 @@ export class BrzegEngine {
       }
     }
 
-    // Use +this.yaw for ramps so stairs always ascend naturally away from the player in all 4 directions
+    // Use +this.yaw for ramps & stairs so they always ascend naturally away from the player in all 4 directions
     const facingQuad =
-      this.buildPiece === 'ramp'
+      this.buildPiece === 'ramp' || this.buildPiece === 'stairs'
         ? ((Math.round(this.yaw / (Math.PI / 2)) % 4) + 4) % 4
         : ((Math.round(-this.yaw / (Math.PI / 2)) % 4) + 4) % 4;
     const rawRot = (facingQuad + this.buildRotation) % 4;
@@ -6954,10 +7193,18 @@ export class BrzegEngine {
       data.maxHp = Math.round(data.maxHp * hpMult);
       data.hp = data.maxHp;
     }
+    if (!this.isCreative) {
+      data.isBlueprint = true;
+      data.buildProgress = 0;
+    }
     this.spawnBuildPiece(data);
     this.sendNet({ type: 'world:upsert_build', build: data });
     this.recordStat('buildsPlaced', 1);
-    this.grantXp(3);
+    if (this.isCreative) {
+      this.grantXp(3);
+    } else {
+      this.pushToast(`Postawiono szkic: ${PIECE_LABELS[data.type]}! Przytrzymaj [E] aby zbudować.`, 'neutral');
+    }
     sound.playBuild();
     this.swingTimer = 0.16;
     this.emitSnapshot();
@@ -8866,6 +9113,9 @@ export class BrzegEngine {
       );
       liquid.position.y = 0.045;
       g.add(bowl, liquid);
+    } else if (isNewHeldWeapon(id)) {
+      const nw = createNewHeldWeaponMesh(id);
+      if (nw) g.add(nw);
     } else if (id === 'pirate_pistol') {
       const pistol = createPiratePistolMesh();
       pistol.position.set(0.02, -0.02, -0.14);
@@ -9312,12 +9562,13 @@ export class BrzegEngine {
       const m = getBoatDeckMetrics(bv.data.tier ?? 1);
       const dx = x - bv.data.x;
       const dz = z - bv.data.z;
-      const cosR = Math.cos(-bv.data.rotY);
-      const sinR = Math.sin(-bv.data.rotY);
+      // Exact inverse Three.js +Y rotation (matches world = M_y(rotY) * local)
+      const cosR = Math.cos(bv.data.rotY);
+      const sinR = Math.sin(bv.data.rotY);
       const lx = dx * cosR - dz * sinR;
       const lz = dx * sinR + dz * cosR;
-      if (Math.abs(lx) <= m.halfWidth + 0.25 && lz >= m.minZ - 0.2 && lz <= m.maxZ + 0.2) {
-        const waveY = getWaterSurfaceY(bv.data.x, bv.data.z, this.elapsedSeconds);
+      if (Math.abs(lx) <= m.halfWidth + 0.35 && lz >= m.minZ - 0.3 && lz <= m.maxZ + 0.3) {
+        const waveY = getWaterSurfaceY(bv.data.x, bv.data.z, this.elapsedSeconds, 1 + this.waterUniforms.uStorm.value);
         const dy = lz >= m.sternDeckMinZ ? m.sternDeckY : m.deckY;
         return { boat: bv, y: waveY + dy };
       }
@@ -9641,17 +9892,26 @@ export class BrzegEngine {
             sound.playCannonImpact(false);
             this.spawnParticles(cb.pos, '#ff8d3b', 18);
             this.spawnParticles(cb.pos, '#4a3222', 12);
-            this.damagePirateShip(ps, 90, cb.pos.clone());
+            const cannonB = this.getUpgradeBonuses();
+            const cannonMult = cannonB.cannonDmgMult * cannonB.bossDmgMult;
+            this.damagePirateShip(ps, Math.round(90 * cannonMult), cb.pos.clone());
             // Splash damage to nearby crew on deck
             for (const c of [...ps.crew]) {
               const cw = new THREE.Vector3();
               c.group.getWorldPosition(cw);
               if (cw.distanceTo(cb.pos) <= 6.5) {
-                this.damagePirateCrew(ps, c.id, 48, cb.pos.clone());
+                this.damagePirateCrew(ps, c.id, Math.round(48 * cannonMult), cb.pos.clone());
               }
             }
             break;
           }
+        }
+
+        // 0b. Titan Bosses (Kraken head/tentacles, Monstrum, Japanese Dragon)
+        if (!impacted && this.tryHitTitanWithSphere(cb.pos, 3.6, Math.round(135 * this.getUpgradeBonuses().cannonDmgMult * this.getUpgradeBonuses().bossDmgMult))) {
+          impacted = true;
+          sound.playCannonImpact(false);
+          this.spawnParticles(cb.pos, '#ffaa44', 18);
         }
 
         // 1. Player Boats (exact OBB hitbox matching monumental hull scale)
@@ -9659,10 +9919,8 @@ export class BrzegEngine {
           for (const bv of this.boats.values()) {
             if (bv.data.id === cb.sourceBoatId) continue;
             const bt: BoatTier = bv.data.tier ?? 1;
-            const hw = bt === 3 ? 7.2 : bt === 2 ? 5.3 : 3.8;
-            const hl = bt === 3 ? 16.0 : bt === 2 ? 11.8 : 8.2;
-            const maxH = bt === 3 ? 13.5 : bt === 2 ? 9.8 : 6.8;
-            if (this.isPointInShipOBB(cb.pos.x, cb.pos.y, cb.pos.z, bv.data.x, bv.data.z, bv.data.rotY, hw, hl, -0.6, maxH)) {
+            const bBounds = getBoatCombatBounds(bt);
+            if (this.isPointInShipOBB(cb.pos.x, cb.pos.y, cb.pos.z, bv.data.x, bv.data.z, bv.data.rotY, bBounds.halfWidth, bBounds.halfLength, bBounds.minY, bBounds.maxY)) {
               impacted = true;
               sound.playCannonImpact(false);
               this.spawnParticles(cb.pos, '#ff8d3b', 16);
@@ -9690,7 +9948,7 @@ export class BrzegEngine {
             if (Math.hypot(sk.group.position.x - cb.pos.x, sk.group.position.z - cb.pos.z) <= 1.8 && Math.abs(cb.pos.y - (sk.group.position.y + 1)) <= 1.6) {
               impacted = true;
               sound.playCannonImpact(false);
-              this.attackSkeleton(sk, cb.pos.clone(), 85, true);
+              this.attackSkeleton(sk, cb.pos.clone(), Math.round(85 * this.getUpgradeBonuses().cannonDmgMult), true);
               break;
             }
           }
@@ -9723,10 +9981,8 @@ export class BrzegEngine {
         // Pirate cannonballs hit player ships with full OBB accuracy
         for (const bv of this.boats.values()) {
           const bt: BoatTier = bv.data.tier ?? 1;
-          const hw = bt === 3 ? 7.2 : bt === 2 ? 5.3 : 3.8;
-          const hl = bt === 3 ? 16.0 : bt === 2 ? 11.8 : 8.2;
-          const maxH = bt === 3 ? 13.5 : bt === 2 ? 9.8 : 6.8;
-          if (this.isPointInShipOBB(cb.pos.x, cb.pos.y, cb.pos.z, bv.data.x, bv.data.z, bv.data.rotY, hw, hl, -0.6, maxH)) {
+          const bBounds = getBoatCombatBounds(bt);
+          if (this.isPointInShipOBB(cb.pos.x, cb.pos.y, cb.pos.z, bv.data.x, bv.data.z, bv.data.rotY, bBounds.halfWidth, bBounds.halfLength, bBounds.minY, bBounds.maxY)) {
             impacted = true;
             sound.playCannonImpact(false);
             this.spawnParticles(cb.pos, '#ff7336', 18);
@@ -9810,7 +10066,7 @@ export class BrzegEngine {
       { name: 'Czarna Perła', x: 465, z: -325, rotY: 0.7, hp: 460 },
       { name: 'Kościany Korsarz', x: -455, z: 315, rotY: -1.1, hp: 460 },
       { name: 'Krwawa Fregata', x: 515, z: 445, rotY: 2.1, hp: 520 },
-      { name: 'Widmo Mórz', x: -490, z: -410, rotY: 1.4, hp: 500 },
+      { name: 'Widmo Mórz', x: -680, z: -180, rotY: 1.4, hp: 500 },
       { name: 'Galeon Topielców', x: 640, z: 65, rotY: -2.3, hp: 540 },
     ];
     for (const sp of spawns) {
@@ -9912,10 +10168,11 @@ export class BrzegEngine {
         }
       }
 
-      const wy = getWaterSurfaceY(ps.x, ps.z, elapsed);
+      const stormM = 1 + this.waterUniforms.uStorm.value;
+      const wy = getWaterSurfaceY(ps.x, ps.z, elapsed, stormM);
       ps.group.position.set(ps.x, wy, ps.z);
       ps.group.rotation.y = ps.rotY;
-      ps.hullGroup.rotation.z = Math.sin(elapsed * 1.6 + ps.x * 0.1) * 0.032;
+      ps.hullGroup.rotation.z = Math.sin(elapsed * 1.6 + ps.x * 0.1) * (0.032 + this.waterUniforms.uStorm.value * 0.045);
 
       // Update pirate skeleton crew on deck
       for (const c of ps.crew) {
@@ -10014,38 +10271,281 @@ export class BrzegEngine {
 
   private firePiratePistol(): void {
     if (this.pistolCooldown > 0) return;
-    if (!this.isCreative && countItem(this.slots, 'pistol_ammo') <= 0) {
-      this.pushToast('Brak kul do pistoletu! Wytwórz je na Kowadle.', 'warn');
-      return;
-    }
-    if (!this.isCreative) removeItemFromSlots(this.slots, 'pistol_ammo', 1);
-    this.pistolCooldown = 0.55;
-    this.swingTimer = 0.2;
-    this.swingTick++;
-    sound.playCannonFire();
-    this.cameraShakeTimer = Math.max(this.cameraShakeTimer, 0.14);
-    this.cameraShakeIntensity = Math.max(this.cameraShakeIntensity, 0.018);
-
+    const held = this.slots[this.selectedHotbar];
+    const wid = held?.itemId ?? 'pirate_pistol';
+    const pbBonuses = this.getUpgradeBonuses();
+    const dmgScale = this.getStrengthMult() * pbBonuses.pistolDmgMult;
     const lookDir = new THREE.Vector3();
     this.camera.getWorldDirection(lookDir);
     const origin = this.camera.position.clone().addScaledVector(lookDir, 0.9);
-    const mesh = createPistolBulletMesh();
-    mesh.position.copy(origin);
-    this.scene.add(mesh);
-    this.pistolBullets.push({
-      mesh,
-      pos: origin.clone(),
-      vel: lookDir.multiplyScalar(92),
-      life: 2.0,
-      damage: Math.round(72 * this.getStrengthMult()),
-      fromPirate: false,
-    });
-    this.spawnParticles(origin, '#ffbe55', 8);
+
+    // Special hitscan weapon: Tesla storm cannon (uses stamina instead of ammo)
+    if (wid === 'wm_tesla') {
+      if (!this.isCreative && this.stamina < 10) {
+        this.pushToast('Za mało kondycji na wystrzał z Działa burzowego!', 'warn');
+        return;
+      }
+      if (!this.isCreative) this.stamina = Math.max(0, this.stamina - 10);
+      this.pistolCooldown = Math.max(0.32, 0.75 * (1 - pbBonuses.quickdraw));
+      this.swingTimer = 0.22;
+      this.swingTick++;
+      sound.playThunder();
+      this.lightningFlash = Math.max(this.lightningFlash, 0.28);
+      this.cameraShakeTimer = Math.max(this.cameraShakeTimer, 0.18);
+      this.cameraShakeIntensity = Math.max(this.cameraShakeIntensity, 0.022);
+
+      const dmg = Math.round((ITEMS.wm_tesla.pistolDamage ?? 155) * dmgScale);
+      let endPt = origin.clone().addScaledVector(lookDir, 72);
+      const stepPos = origin.clone();
+      let struck = false;
+      for (let dist = 2; dist <= 78; dist += 2.2) {
+        stepPos.copy(origin).addScaledVector(lookDir, dist);
+        if (this.tryHitTitanWithSphere(stepPos, 3.2, Math.round(dmg * pbBonuses.bossDmgMult))) {
+          endPt.copy(stepPos);
+          struck = true;
+          break;
+        }
+        for (const sk of this.skeletons.values()) {
+          if (sk.retreating) continue;
+          if (sk.group.position.distanceTo(stepPos) <= 2.3) {
+            this.attackSkeleton(sk, stepPos.clone(), dmg, true);
+            endPt.copy(stepPos);
+            struck = true;
+            break;
+          }
+        }
+        if (struck) break;
+        for (const an of this.animals.values()) {
+          if (an.group.position.distanceTo(stepPos) <= 2.2) {
+            this.attackAnimal(an, stepPos.clone(), dmg, true);
+            endPt.copy(stepPos);
+            struck = true;
+            break;
+          }
+        }
+        if (struck) break;
+        for (const sh of this.sharks.values()) {
+          if (sh.group.position.distanceTo(stepPos) <= 2.6) {
+            this.attackShark(sh, stepPos.clone(), dmg, true);
+            endPt.copy(stepPos);
+            struck = true;
+            break;
+          }
+        }
+        if (struck) break;
+        for (const ps of this.pirateShips.values()) {
+          for (const c of [...ps.crew]) {
+            const cw = new THREE.Vector3();
+            c.group.getWorldPosition(cw);
+            cw.y += 1.1;
+            if (cw.distanceTo(stepPos) <= 2.2) {
+              this.damagePirateCrew(ps, c.id, dmg, stepPos.clone());
+              endPt.copy(stepPos);
+              struck = true;
+              break;
+            }
+          }
+          if (struck) break;
+        }
+        if (struck) break;
+      }
+
+      const beamLen = Math.max(2, origin.distanceTo(endPt));
+      const beamGeo = new THREE.CylinderGeometry(0.11, 0.24, beamLen, 6);
+      beamGeo.rotateX(Math.PI / 2);
+      const beamMat = new THREE.MeshBasicMaterial({ color: 0x66f0ff, transparent: true, opacity: 0.95 });
+      const beamMesh = new THREE.Mesh(beamGeo, beamMat);
+      beamMesh.position.copy(origin).lerp(endPt, 0.5);
+      beamMesh.lookAt(endPt);
+      this.scene.add(beamMesh);
+      this.teslaBeams.push({ mesh: beamMesh, life: 0.26, maxLife: 0.26 });
+      this.spawnParticles(endPt, '#66f0ff', 14);
+      this.emitSnapshot();
+      return;
+    }
+
+    // Ammo check for firearms & war machines
+    const needsCannonball = wid === 'wm_catapult' || wid === 'wm_mortar' || wid === 'pistol_hand_cannon';
+    let usedAmmo: 'cannonball' | 'pistol_ammo' = 'pistol_ammo';
+    if (!this.isCreative) {
+      if (needsCannonball && countItem(this.slots, 'cannonball') > 0) {
+        usedAmmo = 'cannonball';
+      } else if (countItem(this.slots, 'pistol_ammo') > 0) {
+        usedAmmo = 'pistol_ammo';
+      } else {
+        this.pushToast(
+          needsCannonball ? 'Brak kul armatnich lub amunicji do pistoletu!' : 'Brak kul do pistoletu! Wytwórz je na Kowadle.',
+          'warn'
+        );
+        return;
+      }
+      removeItemFromSlots(this.slots, usedAmmo, 1);
+    }
+    const isLastBullet = !this.isCreative && usedAmmo === 'pistol_ammo' && countItem(this.slots, 'pistol_ammo') === 0;
+    const baseCd =
+      wid === 'wm_flamethrower'
+        ? 0.28
+        : wid === 'pistol_dual'
+        ? 0.44
+        : wid === 'pistol_flare'
+        ? 0.48
+        : wid === 'pistol_blunderbuss'
+        ? 0.78
+        : wid === 'pistol_musket'
+        ? 0.95
+        : wid === 'wm_ballista'
+        ? 0.88
+        : wid === 'pistol_hand_cannon'
+        ? 0.92
+        : wid === 'wm_catapult' || wid === 'wm_mortar'
+        ? 1.15
+        : 0.55;
+    this.pistolCooldown = Math.max(0.18, baseCd * (1 - pbBonuses.quickdraw));
+    this.swingTimer = 0.2;
+    this.swingTick++;
+    sound.playCannonFire();
+    this.cameraShakeTimer = Math.max(this.cameraShakeTimer, needsCannonball ? 0.24 : 0.14);
+    this.cameraShakeIntensity = Math.max(this.cameraShakeIntensity, needsCannonball ? 0.032 : 0.018);
+
+    const spawnBullet = (
+      dir: THREE.Vector3,
+      speed: number,
+      baseDmg: number,
+      opts?: {
+        life?: number;
+        gravity?: number;
+        aoeRadius?: number;
+        isFlare?: boolean;
+        isFlame?: boolean;
+        scale?: number;
+        sparkColor?: string;
+        sideOffset?: number;
+      }
+    ) => {
+      const right = new THREE.Vector3().crossVectors(lookDir, THREE.Object3D.DEFAULT_UP).normalize();
+      const startPos = origin.clone();
+      if (opts?.sideOffset) startPos.addScaledVector(right, opts.sideOffset);
+      const mesh = createPistolBulletMesh();
+      if (opts?.scale) mesh.scale.setScalar(opts.scale);
+      mesh.position.copy(startPos);
+      this.scene.add(mesh);
+      this.pistolBullets.push({
+        mesh,
+        pos: startPos,
+        vel: dir.clone().normalize().multiplyScalar(speed),
+        life: opts?.life ?? 2.2,
+        damage: Math.round(baseDmg * dmgScale * (isLastBullet ? 1.4 : 1)),
+        fromPirate: false,
+        gravity: opts?.gravity,
+        aoeRadius: opts?.aoeRadius,
+        isFlare: opts?.isFlare,
+        isFlame: opts?.isFlame,
+        sparkColor: opts?.sparkColor,
+      });
+    };
+
+    const up = new THREE.Vector3(0, 1, 0);
+    const right = new THREE.Vector3().crossVectors(lookDir, up).normalize();
+
+    if (wid === 'pistol_dual') {
+      spawnBullet(lookDir.clone().addScaledVector(right, -0.025), 94, ITEMS.pistol_dual.pistolDamage ?? 58, { sideOffset: -0.25 });
+      spawnBullet(lookDir.clone().addScaledVector(right, 0.025), 94, ITEMS.pistol_dual.pistolDamage ?? 58, { sideOffset: 0.25 });
+      this.spawnParticles(origin, '#ffbe55', 10);
+    } else if (wid === 'pistol_blunderbuss') {
+      for (let i = 0; i < 5; i++) {
+        const sDir = lookDir
+          .clone()
+          .addScaledVector(right, (Math.random() - 0.5) * 0.24)
+          .addScaledVector(up, (Math.random() - 0.5) * 0.16);
+        spawnBullet(sDir, 76 + Math.random() * 14, ITEMS.pistol_blunderbuss.pistolDamage ?? 34, { life: 0.9, scale: 0.78 });
+      }
+      this.spawnParticles(origin, '#ffcf70', 14);
+    } else if (wid === 'pistol_musket') {
+      spawnBullet(lookDir, 148, ITEMS.pistol_musket.pistolDamage ?? 165, { life: 2.8, scale: 1.15, sparkColor: '#fff2a6' });
+      this.spawnParticles(origin, '#fff2a6', 10);
+    } else if (wid === 'pistol_flare') {
+      spawnBullet(lookDir, 68, ITEMS.pistol_flare.pistolDamage ?? 65, {
+        life: 2.5,
+        gravity: 3.5,
+        isFlare: true,
+        scale: 1.35,
+        sparkColor: '#ff6a1c',
+      });
+      this.spawnParticles(origin, '#ff6a1c', 12);
+    } else if (wid === 'pistol_hand_cannon') {
+      spawnBullet(lookDir, 72, ITEMS.pistol_hand_cannon.pistolDamage ?? 190, {
+        life: 3.0,
+        gravity: 6.5,
+        aoeRadius: 9,
+        scale: 2.0,
+        sparkColor: '#ff8a22',
+      });
+      this.spawnParticles(origin, '#ff9c33', 16);
+    } else if (wid === 'wm_ballista') {
+      spawnBullet(lookDir, 128, ITEMS.wm_ballista.pistolDamage ?? 210, {
+        life: 2.8,
+        scale: 1.55,
+        sparkColor: '#cce8ff',
+      });
+      this.spawnParticles(origin, '#cce8ff', 12);
+    } else if (wid === 'wm_catapult') {
+      spawnBullet(lookDir.clone().add(new THREE.Vector3(0, 0.22, 0)), 52, ITEMS.wm_catapult.pistolDamage ?? 185, {
+        life: 3.8,
+        gravity: 16,
+        aoeRadius: 11,
+        scale: 2.5,
+        sparkColor: '#d0d5da',
+      });
+      this.spawnParticles(origin, '#c9cfd4', 12);
+    } else if (wid === 'wm_flamethrower') {
+      for (let i = 0; i < 3; i++) {
+        const fDir = lookDir
+          .clone()
+          .addScaledVector(right, (i - 1) * 0.08 + (Math.random() - 0.5) * 0.05)
+          .addScaledVector(up, (Math.random() - 0.5) * 0.06);
+        spawnBullet(fDir, 44 + Math.random() * 6, ITEMS.wm_flamethrower.pistolDamage ?? 48, {
+          life: 0.72,
+          isFlame: true,
+          scale: 1.55,
+          sparkColor: '#ff5500',
+        });
+      }
+      this.spawnParticles(origin, '#ff6600', 14);
+    } else if (wid === 'wm_mortar') {
+      spawnBullet(lookDir.clone().add(new THREE.Vector3(0, 0.34, 0)), 48, ITEMS.wm_mortar.pistolDamage ?? 230, {
+        life: 4.2,
+        gravity: 19,
+        aoeRadius: 14,
+        scale: 2.2,
+        sparkColor: '#ff7711',
+      });
+      this.spawnParticles(origin, '#ffaa22', 16);
+    } else {
+      spawnBullet(lookDir, 92, 72);
+      this.spawnParticles(origin, '#ffbe55', 8);
+    }
+
+    if (isLastBullet) {
+      this.pushToast('Ostatnia kula! (+40% obr.)', 'gold');
+    }
     this.emitSnapshot();
   }
 
   private updatePistolBullets(dt: number): void {
     if (this.pistolCooldown > 0) this.pistolCooldown = Math.max(0, this.pistolCooldown - dt);
+    // Update ephemeral Tesla lightning beams
+    for (let i = this.teslaBeams.length - 1; i >= 0; i--) {
+      const tb = this.teslaBeams[i];
+      tb.life -= dt;
+      if (tb.life <= 0) {
+        tb.mesh.geometry.dispose();
+        (tb.mesh.material as THREE.Material).dispose();
+        this.scene.remove(tb.mesh);
+        this.teslaBeams.splice(i, 1);
+      } else {
+        (tb.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, tb.life / tb.maxLife);
+      }
+    }
     for (let i = this.pistolBullets.length - 1; i >= 0; i--) {
       const pb = this.pistolBullets[i];
       pb.life -= dt;
@@ -10055,8 +10555,12 @@ export class BrzegEngine {
         this.pistolBullets.splice(i, 1);
         continue;
       }
+      if (pb.gravity) pb.vel.y -= pb.gravity * dt;
       pb.pos.addScaledVector(pb.vel, dt);
       pb.mesh.position.copy(pb.pos);
+      if ((pb.isFlame || pb.isFlare) && Math.random() < 0.6) {
+        this.spawnParticles(pb.pos, pb.sparkColor ?? '#ff6600', 2);
+      }
 
       let hit = false;
       if (pb.fromPirate) {
@@ -10079,14 +10583,17 @@ export class BrzegEngine {
           if (hit) break;
           if (this.isPointInShipOBB(pb.pos.x, pb.pos.y, pb.pos.z, ps.x, ps.z, ps.rotY, 7.8, 17.5, -0.8, 15.8)) {
             hit = true;
-            this.damagePirateShip(ps, 35, pb.pos.clone());
+            this.damagePirateShip(ps, pb.aoeRadius ? 95 : 35, pb.pos.clone());
             break;
           }
+        }
+        if (!hit && this.tryHitTitanWithSphere(pb.pos, pb.aoeRadius ? 4.2 : 2.6, Math.round(pb.damage * this.getUpgradeBonuses().bossDmgMult))) {
+          hit = true;
         }
         if (!hit) {
           for (const sk of this.skeletons.values()) {
             if (sk.retreating) continue;
-            if (Math.hypot(sk.group.position.x - pb.pos.x, sk.group.position.z - pb.pos.z) <= 1.2 && Math.abs(pb.pos.y - (sk.group.position.y + 1.1)) <= 1.4) {
+            if (Math.hypot(sk.group.position.x - pb.pos.x, sk.group.position.z - pb.pos.z) <= 1.25 && Math.abs(pb.pos.y - (sk.group.position.y + 1.1)) <= 1.45) {
               hit = true;
               this.attackSkeleton(sk, pb.pos.clone(), pb.damage, true);
               break;
@@ -10095,7 +10602,7 @@ export class BrzegEngine {
         }
         if (!hit) {
           for (const an of this.animals.values()) {
-            if (an.group.position.distanceTo(pb.pos) <= 1.35) {
+            if (an.group.position.distanceTo(pb.pos) <= 1.4) {
               hit = true;
               this.attackAnimal(an, pb.pos.clone(), pb.damage, true);
               break;
@@ -10104,7 +10611,7 @@ export class BrzegEngine {
         }
         if (!hit) {
           for (const sh of this.sharks.values()) {
-            if (sh.group.position.distanceTo(pb.pos) <= 1.8) {
+            if (sh.group.position.distanceTo(pb.pos) <= 1.9) {
               hit = true;
               this.attackShark(sh, pb.pos.clone(), pb.damage, true);
               break;
@@ -10114,7 +10621,32 @@ export class BrzegEngine {
       }
 
       if (hit || pb.pos.y <= this.getGroundHeight(pb.pos.x, pb.pos.z)) {
-        this.spawnParticles(pb.pos, '#ffd98a', 6);
+        if (pb.aoeRadius && !pb.fromPirate) {
+          const r = pb.aoeRadius;
+          sound.playCannonFire();
+          this.spawnTitanShockwave(pb.pos.x, Math.max(WATER_LEVEL + 0.4, pb.pos.y + 0.2), pb.pos.z, r);
+          this.spawnParticles(pb.pos, '#ff8822', 18);
+          this.cameraShakeTimer = Math.max(this.cameraShakeTimer, 0.25);
+          this.cameraShakeIntensity = Math.max(this.cameraShakeIntensity, 0.032);
+          for (const sk of this.skeletons.values()) {
+            if (!sk.retreating && sk.group.position.distanceTo(pb.pos) <= r) {
+              this.attackSkeleton(sk, sk.group.position.clone(), Math.round(pb.damage * 0.72), true);
+            }
+          }
+          for (const an of this.animals.values()) {
+            if (an.group.position.distanceTo(pb.pos) <= r) {
+              this.attackAnimal(an, an.group.position.clone(), Math.round(pb.damage * 0.72), true);
+            }
+          }
+          for (const sh of this.sharks.values()) {
+            if (sh.group.position.distanceTo(pb.pos) <= r) {
+              this.attackShark(sh, sh.group.position.clone(), Math.round(pb.damage * 0.72), true);
+            }
+          }
+          this.tryHitTitanWithSphere(pb.pos, r * 0.5, Math.round(pb.damage * 0.45 * this.getUpgradeBonuses().bossDmgMult));
+        } else {
+          this.spawnParticles(pb.pos, pb.sparkColor ?? '#ffd98a', pb.isFlare ? 12 : 6);
+        }
         disposePropGroup(pb.mesh);
         this.scene.remove(pb.mesh);
         this.pistolBullets.splice(i, 1);
@@ -11169,22 +11701,75 @@ export class BrzegEngine {
       arrowKind = 'arrow_fire';
     }
     const bonuses = this.getUpgradeBonuses();
+    const heldDef = this.slots[this.selectedHotbar] ? ITEMS[this.slots[this.selectedHotbar]!.itemId] : undefined;
+    const bowDmgMult = heldDef?.bowDamage && heldDef.bowDamage < 10 ? heldDef.bowDamage : 1;
+    const bowSpeedMult = heldDef?.bowSpeedMult ?? 1;
     this.swingTimer = 0.22;
     this.swingTick++;
-    this.harvestCooldown = 0.42 / (this.getTaskSpeedMult() * bonuses.swingSpeedMult);
+    this.harvestCooldown = 0.42 / (this.getTaskSpeedMult() * bonuses.swingSpeedMult * bowSpeedMult);
     sound.playBowShoot();
 
     this.camera.getWorldDirection(_v1);
     const origin = new THREE.Vector3(0.24, -0.08, -0.55).applyMatrix4(this.camera.matrixWorld);
-    const vel = _v1.clone().normalize().multiplyScalar(arrowKind === 'arrow_obsidian' ? 44 : 38);
+    const baseSpeed = arrowKind === 'arrow_obsidian' ? 44 : 38;
+    const vel = _v1.clone().normalize().multiplyScalar(baseSpeed * Math.min(1.5, bowSpeedMult));
     const mesh = createArrowProjectileMesh(arrowKind);
     mesh.position.copy(origin);
     mesh.lookAt(origin.clone().add(vel));
     this.scene.add(mesh);
     const baseArrowDmg = arrowKind === 'arrow_obsidian' ? 96 : arrowKind === 'arrow_fire' ? 78 : 52;
     const totemMult = this.hasHunterTotemBuff() ? 1.2 : 1;
-    const arrowDmg = Math.max(18, Math.round(baseArrowDmg * this.getStrengthMult() * totemMult * bonuses.damageMult));
+    const arrowDmg = Math.max(
+      18,
+      Math.round(baseArrowDmg * bowDmgMult * this.getStrengthMult() * totemMult * bonuses.damageMult * bonuses.bowDmgMult)
+    );
     this.arrows.push({ mesh, pos: origin.clone(), vel, life: 3.4, damage: arrowDmg, kind: arrowKind });
+    this.emitSnapshot();
+  }
+
+  private fireCrossbowBolt(itemId: ItemId): void {
+    const isRepeat = itemId === 'crossbow_repeat';
+    if (!this.isCreative) {
+      const boltKind: 'arrow_obsidian' | 'arrow_fire' | 'arrow' | null =
+        countItem(this.slots, 'arrow_obsidian') > 0
+          ? 'arrow_obsidian'
+          : countItem(this.slots, 'arrow_fire') > 0
+          ? 'arrow_fire'
+          : countItem(this.slots, 'arrow') > 0
+          ? 'arrow'
+          : null;
+      if (!boltKind) {
+        this.pushToast('Brak strzał/bełtów do kuszy!', 'warn');
+        return;
+      }
+      removeItemFromSlots(this.slots, boltKind, 1);
+      this.stamina = Math.max(0, this.stamina - Math.round((isRepeat ? 5 : 10) * this.getUpgradeBonuses().staminaCostMult));
+    }
+    const bonuses = this.getUpgradeBonuses();
+    this.swingTimer = isRepeat ? 0.16 : 0.25;
+    this.swingTick++;
+    this.harvestCooldown = (isRepeat ? 0.26 : 0.85) / (this.getTaskSpeedMult() * bonuses.swingSpeedMult);
+    sound.playBowShoot();
+
+    this.camera.getWorldDirection(_v1);
+    const origin = new THREE.Vector3(0.24, -0.06, -0.58).applyMatrix4(this.camera.matrixWorld);
+    const vel = _v1.clone().normalize().multiplyScalar(isRepeat ? 62 : 76);
+    const mesh = createArrowProjectileMesh(isRepeat ? 'arrow' : 'arrow_obsidian');
+    mesh.scale.setScalar(isRepeat ? 1.15 : 1.45);
+    mesh.position.copy(origin);
+    mesh.lookAt(origin.clone().add(vel));
+    this.scene.add(mesh);
+    const baseDmg = ITEMS[itemId].bowDamage ?? (isRepeat ? 58 : 115);
+    const totemMult = this.hasHunterTotemBuff() ? 1.2 : 1;
+    const dmg = Math.round(baseDmg * this.getStrengthMult() * totemMult * bonuses.damageMult * bonuses.bowDmgMult);
+    this.arrows.push({
+      mesh,
+      pos: origin.clone(),
+      vel,
+      life: 3.6,
+      damage: dmg,
+      kind: isRepeat ? 'arrow' : 'arrow_obsidian',
+    });
     this.emitSnapshot();
   }
 
@@ -11905,12 +12490,15 @@ export class BrzegEngine {
           const biome = getBiomeAt(ax, az);
           let species: AnimalSpecies;
           if (ay < WATER_LEVEL + 1.25) species = 'crab';
-          else if ((biome === 'ruins' || biome === 'crystal') && activeGuardians < 2 && Math.random() < 0.45) {
+          else if ((biome === 'ruins' || biome === 'crystal') && activeGuardians < 2 && Math.random() < 0.45 && this.dayCount >= 2) {
             species = 'guardian';
-          } else if (biome === 'swamp' && activeGuardians < 2 && Math.random() < 0.22) {
+          } else if (biome === 'swamp' && activeGuardians < 2 && Math.random() < 0.22 && this.dayCount >= 2) {
             species = 'guardian';
           } else if (biome === 'desert' || biome === 'savanna') {
-            species = Math.random() < 0.72 ? 'scorpion' : 'boar';
+            species = this.dayCount <= 1 ? 'boar' : Math.random() < 0.72 ? 'scorpion' : 'boar';
+          } else if (this.dayCount <= 1) {
+            // Peaceful Day 1 & Night 1: no hostile wolves!
+            species = 'boar';
           } else if (biome === 'mountain') {
             species = Math.random() < 0.7 ? 'wolf' : 'boar';
           } else if (isNightOrDusk || ay > 6.5) {
@@ -11995,12 +12583,16 @@ export class BrzegEngine {
       }
 
       const wasAggro = an.aggro;
+      const peacefulFirstDay = this.dayCount <= 1;
       if (
+        !peacefulFirstDay &&
         (an.species === 'guardian' || an.species === 'wolf' || an.species === 'scorpion') &&
         !playerOnWater &&
         dPlayer < (an.species === 'guardian' ? 18 : isNightOrDusk ? 18 : 11)
       ) {
         an.aggro = true;
+      } else if (peacefulFirstDay && (an.species === 'wolf' || an.species === 'guardian' || an.species === 'scorpion')) {
+        an.aggro = false;
       } else if (playerOnWater || dPlayer > 25) {
         an.aggro = false;
       }
@@ -12600,7 +13192,27 @@ export class BrzegEngine {
         }
       }
 
-      if (!hitSomething) {
+      if (ar.fromSkeleton) {
+        if (this.playerPos.distanceTo(nextPos) <= 1.25 || (Math.hypot(this.playerPos.x - nextPos.x, this.playerPos.z - nextPos.z) <= 0.95 && Math.abs(this.playerPos.y + 0.95 - nextPos.y) <= 1.25)) {
+          sound.playArrowHit();
+          this.applyPlayerDamage(ar.damage, 'Strzała szkieleta łucznika', {
+            sourcePos: ar.pos,
+            blood: true,
+            bleedInflict: 10,
+            woundInflict: 12,
+          });
+          hitSomething = true;
+        }
+      }
+
+      if (!hitSomething && !ar.fromSkeleton) {
+        if (this.tryHitTitanWithSphere(nextPos, 2.4, Math.round(ar.damage * this.getUpgradeBonuses().bossDmgMult))) {
+          sound.playArrowHit();
+          this.recordStat('bowHits', 1);
+          hitSomething = true;
+        }
+      }
+      if (!hitSomething && !ar.fromSkeleton) {
         for (const sk of this.skeletons.values()) {
           if (sk.retreating) continue;
           const clampedY = THREE.MathUtils.clamp(
@@ -13202,8 +13814,13 @@ export class BrzegEngine {
 
     const maxSkels = isBloodMoon ? SKELETON_MAX_ACTIVE + 2 : SKELETON_MAX_ACTIVE;
 
-    // Spawn night skeletons on dry land around player (strictly blocked near lights & builds)
-    if (isNight && this.skeletons.size < maxSkels) {
+    // Peaceful Day 1 & Night 1: no night skeletons spawn so player can build camp!
+    if (isNight && this.dayCount <= 1) {
+      if (!this.peacefulNightNotified) {
+        this.peacefulNightNotified = true;
+        this.pushToast('Pierwsza noc jest spokojna — brak szkieletów i wilków. Przygotuj obóz!', 'gain');
+      }
+    } else if (isNight && this.skeletons.size < maxSkels) {
       this.skeletonSpawnTimer -= dt;
       if (this.skeletonSpawnTimer <= 0) {
         this.skeletonSpawnTimer = (isBloodMoon ? 4.8 : 6.5) + Math.random() * 4.5;
@@ -13218,12 +13835,47 @@ export class BrzegEngine {
           if (this.isSpawnBlockedByLightOrBuild(sx, sz)) continue;
 
           const id = `sk_${this.skeletonSeq++}`;
-          const isArmored = Math.random() < (isBloodMoon ? 0.55 : 0.25);
-          const sk = createSkeletonVisual(id, sx, sy, sz, { isArmored });
+          const spawnBiome = getBiomeAt(sx, sz);
+          const nearCoast = sy < WATER_LEVEL + 2.4;
+          const r = Math.random();
+          let skeletonType: SkeletonType = 'normal';
+          if (r < (isBloodMoon ? 0.16 : spawnBiome === 'ruins' || spawnBiome === 'crystal' ? 0.11 : 0.055)) {
+            skeletonType = 'giant';
+          } else if (spawnBiome === 'mountain' && r < 0.56) {
+            skeletonType = 'frost';
+          } else if (spawnBiome === 'volcanic' && r < 0.56) {
+            skeletonType = 'pyro';
+          } else if (nearCoast && r < 0.52) {
+            skeletonType = 'pirate';
+          } else {
+            const roll = Math.random();
+            if (roll < 0.18) skeletonType = 'archer';
+            else if (roll < 0.34) skeletonType = 'pirate';
+            else if (roll < 0.49) skeletonType = 'berserker';
+            else if (roll < 0.62) skeletonType = 'frost';
+            else if (roll < 0.74) skeletonType = 'pyro';
+            else if (roll < (isBloodMoon ? 0.92 : 0.87)) skeletonType = 'armored';
+            else skeletonType = 'normal';
+          }
+          const isArmored = skeletonType === 'armored' || skeletonType === 'giant';
+          const sk = createSkeletonVisual(id, sx, sy, sz, { isArmored, skeletonType });
           this.scene.add(sk.group);
           this.skeletons.set(id, sk);
           sound.playSkeletonAlert();
-          this.spawnParticles(new THREE.Vector3(sx, sy + 0.3, sz), '#9e9582', 8);
+          this.spawnParticles(
+            new THREE.Vector3(sx, sy + (skeletonType === 'giant' ? 0.8 : 0.3), sz),
+            skeletonType === 'frost'
+              ? '#70f8ff'
+              : skeletonType === 'pyro'
+              ? '#ff6b1a'
+              : skeletonType === 'giant'
+              ? '#c478ff'
+              : '#9e9582',
+            skeletonType === 'giant' ? 16 : 8
+          );
+          if (skeletonType === 'giant') {
+            this.pushToast('Z ziemi wyłonił się Olbrzymi Król Szkieletów!', 'warn');
+          }
           break;
         }
       }
@@ -13237,8 +13889,19 @@ export class BrzegEngine {
     for (const [id, sk] of Array.from(this.skeletons.entries())) {
       if (sk.hitFlash > 0) {
         sk.hitFlash = Math.max(0, sk.hitFlash - dt);
-        sk.boneMat.emissive.set(sk.hitFlash > 0 ? '#7a1912' : '#000000');
-        sk.boneMat.emissiveIntensity = sk.hitFlash > 0 ? 0.85 : 0;
+        if (sk.hitFlash > 0) {
+          sk.boneMat.emissive.set('#7a1912');
+          sk.boneMat.emissiveIntensity = 0.85;
+        } else if (sk.skeletonType === 'frost') {
+          sk.boneMat.emissive.set('#134e6f');
+          sk.boneMat.emissiveIntensity = 0.35;
+        } else if (sk.skeletonType === 'pyro') {
+          sk.boneMat.emissive.set('#3d1200');
+          sk.boneMat.emissiveIntensity = 0.45;
+        } else {
+          sk.boneMat.emissive.set('#000000');
+          sk.boneMat.emissiveIntensity = 0;
+        }
       }
 
       if (isDawnRetreat) {
@@ -13328,26 +13991,53 @@ export class BrzegEngine {
       let moveSpeed = 0;
       let dirX = 0;
       let dirZ = 0;
+      const skType = sk.skeletonType;
+      const isRangedArcher = skType === 'archer';
+      const isPirate = skType === 'pirate';
+      const isBerserker = skType === 'berserker';
+      const isGiant = skType === 'giant';
+
       if (repX !== 0 || repZ !== 0) {
         const rLen = Math.hypot(repX, repZ);
         dirX = repX / rLen;
         dirZ = repZ / rLen;
-        moveSpeed = 3.4;
-      } else if (!playerOnWater && dist > 1.75 && dist < (isBloodMoon ? 44 : 34)) {
-        dirX = dx / Math.max(0.01, dist);
-        dirZ = dz / Math.max(0.01, dist);
-        if (sk.lungeTimer <= 0 && sk.lungeCooldown <= 0 && dist >= 3.4 && dist <= 7.8) {
-          sk.lungeTimer = 0.42;
-          sk.lungeCooldown = sk.isArmored ? 3.5 : 4.8;
+        moveSpeed = isGiant ? 2.4 : 3.4;
+      } else if (!playerOnWater && dist < (isBloodMoon ? 48 : 38)) {
+        const toPX = dx / Math.max(0.01, dist);
+        const toPZ = dz / Math.max(0.01, dist);
+        if (isRangedArcher) {
+          // Archer prefers 13..21m range
+          if (dist < 9.5) {
+            dirX = -toPX;
+            dirZ = -toPZ;
+            moveSpeed = 3.5;
+          } else if (dist > 21) {
+            dirX = toPX;
+            dirZ = toPZ;
+            moveSpeed = 3.9;
+          }
+        } else if (dist > (isGiant ? 3.0 : 1.75)) {
+          dirX = toPX;
+          dirZ = toPZ;
+          if (!isGiant && sk.lungeTimer <= 0 && sk.lungeCooldown <= 0 && dist >= 3.4 && dist <= (isBerserker ? 9.5 : 7.8)) {
+            sk.lungeTimer = isBerserker ? 0.52 : 0.42;
+            sk.lungeCooldown = isBerserker ? 2.4 : sk.isArmored ? 3.5 : 4.8;
+          }
+          moveSpeed =
+            sk.lungeTimer > 0
+              ? isBerserker ? 8.6 : isBloodMoon ? 7.6 : 6.8
+              : isGiant
+              ? isBloodMoon ? 3.4 : 2.95
+              : isBerserker
+              ? isBloodMoon ? 5.9 : 5.35
+              : isBloodMoon
+              ? 4.65
+              : sk.isArmored
+              ? 4.05
+              : isPirate
+              ? 3.7
+              : 3.85;
         }
-        moveSpeed =
-          sk.lungeTimer > 0
-            ? isBloodMoon ? 7.6 : 6.8
-            : isBloodMoon
-            ? 4.65
-            : sk.isArmored
-            ? 4.05
-            : 3.85;
       }
 
       if (moveSpeed > 0) {
@@ -13402,25 +14092,88 @@ export class BrzegEngine {
         }
       }
 
-      // Skeleton sword melee strike
+      // Ranged attacks for Archer & Pirate skeletons
+      sk.rangedCooldown = Math.max(0, sk.rangedCooldown - dt);
+      if (!playerOnWater && sk.rangedCooldown <= 0) {
+        if (isRangedArcher && dist >= 6.5 && dist <= 28) {
+          sk.rangedCooldown = isBloodMoon ? 2.1 : 2.75;
+          sk.swingAnim = 0.25;
+          const origin = sk.group.position.clone().add(new THREE.Vector3(0, 1.45, 0));
+          const targetPt = this.playerPos.clone().add(new THREE.Vector3(0, 1.05, 0));
+          const dir = targetPt.sub(origin);
+          dir.y += dist * 0.045;
+          const vel = dir.normalize().multiplyScalar(28);
+          const mesh = createArrowProjectileMesh('arrow');
+          mesh.position.copy(origin);
+          mesh.lookAt(origin.clone().add(vel));
+          this.scene.add(mesh);
+          this.arrows.push({
+            mesh,
+            pos: origin,
+            vel,
+            life: 2.5,
+            damage: isBloodMoon ? 18 : 14,
+            kind: 'arrow',
+            fromSkeleton: true,
+          });
+          sound.playBowShoot();
+        } else if (isPirate && dist >= 4.8 && dist <= 24) {
+          sk.rangedCooldown = isBloodMoon ? 2.6 : 3.25;
+          sk.swingAnim = 0.26;
+          const origin = sk.group.position.clone().add(new THREE.Vector3(0, 1.35, 0));
+          const targetPt = this.playerPos.clone().add(new THREE.Vector3(0, 1.05, 0));
+          const dir = targetPt.sub(origin).normalize();
+          const mesh = createPistolBulletMesh();
+          mesh.position.copy(origin);
+          this.scene.add(mesh);
+          this.pistolBullets.push({
+            mesh,
+            pos: origin.clone(),
+            vel: dir.multiplyScalar(42),
+            life: 1.6,
+            damage: isBloodMoon ? 17 : 13,
+            fromPirate: true,
+          });
+          this.spawnParticles(origin, '#ffbe55', 6);
+          sound.playCannonFire();
+        }
+      }
+
+      // Skeleton melee strike (with elemental & boss effects)
       sk.attackCooldown = Math.max(0, sk.attackCooldown - dt);
+      const meleeReach = isGiant ? 3.55 : 2.15;
       if (
         !playerOnWater &&
-        dist <= 2.15 &&
-        Math.abs(this.playerPos.y - sk.group.position.y) < 1.9 &&
+        dist <= meleeReach &&
+        Math.abs(this.playerPos.y - sk.group.position.y) < (isGiant ? 3.2 : 1.9) &&
         sk.attackCooldown <= 0
       ) {
-        sk.attackCooldown = sk.isArmored ? 1.28 : 1.45;
+        sk.attackCooldown = isBerserker ? 0.85 : isGiant ? 1.85 : sk.isArmored ? 1.28 : 1.45;
         sk.swingAnim = 0.28;
-        const skDmg = sk.isArmored ? 19 : SKELETON_ATTACK_DAMAGE;
-        this.applyPlayerDamage(skDmg, sk.isArmored ? 'Cios opancerzonego szkieleta' : 'Cios szkieleta', {
+        const skDmg =
+          isGiant ? 34 : isBerserker ? 18 : skType === 'frost' ? 16 : skType === 'pyro' ? 18 : sk.isArmored ? 19 : SKELETON_ATTACK_DAMAGE;
+        const causeLabel = `Atak: ${sk.label}`;
+        this.applyPlayerDamage(skDmg, causeLabel, {
           sourcePos: sk.group.position,
           blood: true,
-          knockback: sk.isArmored ? 6.2 : 5.2,
-          woundInflict: sk.isArmored ? 22 : 16,
-          bleedInflict: sk.isArmored ? 28 : 22,
-          respawnToast: 'Nocny szkielet powalił Cię — ocknąłeś się przy bezpiecznym brzegu!',
+          knockback: isGiant ? 10.5 : isBerserker ? 5.8 : sk.isArmored ? 6.2 : 5.2,
+          woundInflict: isGiant ? 32 : isBerserker ? 24 : sk.isArmored ? 22 : 16,
+          bleedInflict: isGiant ? 36 : isBerserker ? 32 : sk.isArmored ? 28 : 22,
+          respawnToast: `${sk.label} powalił Cię — ocknąłeś się przy bezpiecznym brzegu!`,
         });
+        if (skType === 'frost') {
+          this.warmth = Math.max(0, this.warmth - 18);
+          this.frostSeverity = Math.min(1, this.frostSeverity + 0.35);
+          this.spawnParticles(this.playerPos.clone().add(new THREE.Vector3(0, 1, 0)), '#70f8ff', 10);
+          this.pushToast('Lodowy cios! Mróz przenika Twoje kości.', 'warn');
+        } else if (skType === 'pyro') {
+          this.applyPlayerDamage(5, 'Oparzenie ognistego szkieleta', { blood: false });
+          this.spawnParticles(this.playerPos.clone().add(new THREE.Vector3(0, 1, 0)), '#ff6b1a', 12);
+          this.pushToast('Ognisty cios podpala Twój pancerz!', 'warn');
+        } else if (isGiant) {
+          this.cameraShakeTimer = Math.max(this.cameraShakeTimer, 0.28);
+          this.cameraShakeIntensity = Math.max(this.cameraShakeIntensity, 0.032);
+        }
       }
 
       if (sk.swingAnim > 0) {
@@ -13446,7 +14199,29 @@ export class BrzegEngine {
       this.sendNet({ type: 'mob:damage', mobKind: 'skeleton', mobId: sk.id, damage: dmg });
       return;
     }
-    sk.hp -= dmg;
+    const bonuses = this.getUpgradeBonuses();
+    let finalDmg = dmg;
+    if (this.mechanics.parryRiposteReady) {
+      finalDmg = Math.round(finalDmg * 1.6);
+      this.mechanics.parryRiposteReady = false;
+      this.pushToast('Zimnokrwista kontra! (+60% obr.)', 'gold');
+    }
+    if (this.mechanics.frenzyStacks > 0) {
+      finalDmg = Math.round(finalDmg * (1 + this.mechanics.frenzyStacks * 0.06));
+    }
+    if (this.woundLevel > 15) {
+      finalDmg = Math.round(finalDmg * 1.12); // Blood pact
+    }
+    if (sk.hp <= sk.maxHp * 0.25) {
+      finalDmg = Math.round(finalDmg * (1 + bonuses.executeBonus)); // Executioner
+    }
+    if (sk.skeletonType === 'giant') {
+      finalDmg = Math.round(finalDmg * bonuses.bossDmgMult); // Pogromca olbrzymów
+    }
+    if (isCrit && bonuses.lifesteal > 0) {
+      this.hp = Math.min(this.getMaxHp(), this.hp + bonuses.lifesteal);
+    }
+    sk.hp -= finalDmg;
     sk.hitFlash = 0.18;
     const kx = sk.group.position.x - this.playerPos.x;
     const kz = sk.group.position.z - this.playerPos.z;
@@ -13457,35 +14232,78 @@ export class BrzegEngine {
     this.spawnParticles(point, '#e3dccb', 8);
 
     if (sk.hp <= 0) {
+      // Battle Frenzy stack on kill + Cisza po walce stamina restore
+      this.mechanics.frenzyStacks = Math.min(5, this.mechanics.frenzyStacks + 1);
+      this.mechanics.frenzyTimer = 9;
+      this.stamina = Math.min(100, this.stamina + 18);
+      if (sk.skeletonType === 'giant') {
+        this.hp = Math.min(this.getMaxHp(), this.hp + 35);
+        this.stamina = 100;
+        this.pushToast('Ryk zwycięstwa! (+35 HP i pełna stamina)', 'gold');
+      }
+      if (Math.random() < 0.35) addItemToSlots(this.slots, 'ancient_coin', 1); // Midas touch
       disposePropGroup(sk.group);
       this.scene.remove(sk.group);
       this.skeletons.delete(sk.id);
       this.recordStat('skeletonsSlain', 1);
-      this.grantXp(sk.isArmored ? 30 : 20);
+      const xpByType: Record<SkeletonType, number> = {
+        normal: 20,
+        archer: 28,
+        armored: 32,
+        pirate: 35,
+        frost: 38,
+        berserker: 40,
+        pyro: 40,
+        giant: 110,
+      };
+      this.grantXp(xpByType[sk.skeletonType] ?? 20);
 
-      const boneCount = 1 + Math.floor(Math.random() * 2);
+      const boneCount = sk.skeletonType === 'giant' ? 4 : 1 + Math.floor(Math.random() * 2);
       const addedBones = addItemToSlots(this.slots, 'bone', boneCount);
       const lootParts: string[] = [];
       if (addedBones > 0) lootParts.push(`+${addedBones} Kość`);
 
-      if ((sk.isArmored || this.isBloodMoon || Math.random() < 0.65) && addItemToSlots(this.slots, 'ancient_coin', 1) > 0) {
+      if ((sk.isArmored || sk.skeletonType === 'pirate' || this.isBloodMoon || Math.random() < 0.65) && addItemToSlots(this.slots, 'ancient_coin', sk.skeletonType === 'giant' ? 3 : 1) > 0) {
         this.recordStat('valuablesFound', 1);
-        lootParts.push('+1 Starożytna moneta');
+        lootParts.push(`+${sk.skeletonType === 'giant' ? 3 : 1} Starożytna moneta`);
       }
-      if (sk.isArmored && addItemToSlots(this.slots, 'iron', 1) > 0) {
-        lootParts.push('+1 Żelazo');
+      if (sk.isArmored && addItemToSlots(this.slots, 'iron', sk.skeletonType === 'giant' ? 2 : 1) > 0) {
+        lootParts.push(`+${sk.skeletonType === 'giant' ? 2 : 1} Żelazo`);
+      }
+      if (sk.skeletonType === 'pirate') {
+        const addedAmmo = addItemToSlots(this.slots, 'pistol_ammo', 2 + Math.floor(Math.random() * 3));
+        if (addedAmmo > 0) lootParts.push(`+${addedAmmo} Kula do pistoletu`);
+        if (Math.random() < 0.35 && addItemToSlots(this.slots, 'treasure_map', 1) > 0) {
+          lootParts.push('+1 Mapa skarbów');
+        }
+      } else if (sk.skeletonType === 'archer') {
+        const addedArrows = addItemToSlots(this.slots, 'arrow', 3 + Math.floor(Math.random() * 3));
+        if (addedArrows > 0) lootParts.push(`+${addedArrows} Strzała`);
+      } else if (sk.skeletonType === 'frost') {
+        if (addItemToSlots(this.slots, 'crystal_shard', 1) > 0) {
+          lootParts.push('+1 Kryształ głębin');
+        }
+      } else if (sk.skeletonType === 'pyro') {
+        if (addItemToSlots(this.slots, 'sulfur', 2) > 0) lootParts.push('+2 Siarka');
+        if (addItemToSlots(this.slots, 'coal', 2) > 0) lootParts.push('+2 Węgiel');
+      } else if (sk.skeletonType === 'giant') {
+        if (addItemToSlots(this.slots, 'crystal_shard', 2) > 0) lootParts.push('+2 Kryształ głębin');
+        if (addItemToSlots(this.slots, 'gold', 3) > 0) lootParts.push('+3 Złoto');
+        if (Math.random() < 0.65 && addItemToSlots(this.slots, 'treasure_map', 1) > 0) {
+          lootParts.push('+1 Mapa skarbów');
+        }
       }
       if (Math.random() < 0.18 && addItemToSlots(this.slots, 'pearl', 1) > 0) {
         this.recordStat('valuablesFound', 1);
         lootParts.push('+1 Perła morska');
       }
-      if ((this.isBloodMoon || Math.random() < 0.3) && addItemToSlots(this.slots, 'gold', 1) > 0) {
+      if (sk.skeletonType !== 'giant' && (this.isBloodMoon || Math.random() < 0.3) && addItemToSlots(this.slots, 'gold', 1) > 0) {
         lootParts.push('+1 Złoto');
       }
       this.pushToast(
         lootParts.length > 0
-          ? `Pokonano ${sk.isArmored ? 'opancerzonego szkieleta' : 'szkieleta'}! ${lootParts.join(' · ')}`
-          : 'Pokonano nocnego szkieleta!',
+          ? `Pokonano: ${sk.label}! ${lootParts.join(' · ')}`
+          : `Pokonano: ${sk.label}!`,
         'gold'
       );
       this.emitSnapshot();
@@ -13532,45 +14350,74 @@ export class BrzegEngine {
       return;
     }
 
+    const bonusesDmg = this.getUpgradeBonuses();
+    // Sprint Evasion mechanic
+    if (options?.sourcePos && this.isDoubleShiftSprinting && Math.random() < bonusesDmg.evasion) {
+      this.pushToast('Unik w biegu!', 'gain');
+      return;
+    }
+
     let blockedDmg = dmg;
     let parried = false;
     let blockedHit = false;
     let playHurtSound = options?.playHurt !== false;
+    const heldDefDmg = this.slots[this.selectedHotbar] ? ITEMS[this.slots[this.selectedHotbar]!.itemId] : undefined;
     if (options?.sourcePos && this.isBlocking) {
       blockedHit = true;
       parried = this.elapsedSeconds - this.blockStartElapsed <= 0.4;
-      blockedDmg = Math.max(1, Math.round(dmg * (parried ? 0.1 : 0.35)));
+      const isShield = heldDefDmg?.weaponKind === 'shield';
+      const normalBlockMult = heldDefDmg?.blockMult ?? 0.35;
+      blockedDmg = Math.max(1, Math.round(dmg * (parried ? (isShield ? 0.06 : 0.1) : normalBlockMult)));
       this.recordStat('attacksBlocked', 1);
-      if (parried) {
-        sound.playParry();
-        playHurtSound = false;
-        this.pushToast('Perfekcyjna parada!', 'gold');
-        // Reflect damage & knockback back to nearest attacker
+      if (heldDefDmg?.thornsDamage) {
         for (const sk of this.skeletons.values()) {
-          if (sk.group.position.distanceTo(options.sourcePos) < 1.2) {
-            this.attackSkeleton(
-              sk,
-              sk.group.position.clone().add(new THREE.Vector3(0, 1.0, 0)),
-              14,
-              true
-            );
+          if (sk.group.position.distanceTo(options.sourcePos) < 2.2) {
+            this.attackSkeleton(sk, sk.group.position.clone().add(new THREE.Vector3(0, 1.0, 0)), heldDefDmg.thornsDamage, true);
             break;
           }
         }
         for (const an of this.animals.values()) {
-          if (an.group.position.distanceTo(options.sourcePos) < 1.2) {
-            this.attackAnimal(
-              an,
-              an.group.position.clone().add(new THREE.Vector3(0, 0.6, 0)),
-              14,
-              true
-            );
+          if (an.group.position.distanceTo(options.sourcePos) < 2.2) {
+            this.attackAnimal(an, an.group.position.clone().add(new THREE.Vector3(0, 0.6, 0)), heldDefDmg.thornsDamage, true);
+            break;
+          }
+        }
+      }
+      if (parried) {
+        sound.playParry();
+        playHurtSound = false;
+        this.mechanics.parryRiposteReady = true;
+        if (heldDefDmg?.id === 'shield_aegis') {
+          this.hp = Math.min(this.getMaxHp(), this.hp + 6);
+          this.pushToast('Perfekcyjna parada Egidą! (+6 HP i cios +60%)', 'gold');
+        } else {
+          this.pushToast('Perfekcyjna parada! Następny cios +60%.', 'gold');
+        }
+        for (const sk of this.skeletons.values()) {
+          if (sk.group.position.distanceTo(options.sourcePos) < 1.4) {
+            this.attackSkeleton(sk, sk.group.position.clone().add(new THREE.Vector3(0, 1.0, 0)), 14, true);
+            break;
+          }
+        }
+        for (const an of this.animals.values()) {
+          if (an.group.position.distanceTo(options.sourcePos) < 1.4) {
+            this.attackAnimal(an, an.group.position.clone().add(new THREE.Vector3(0, 0.6, 0)), 14, true);
             break;
           }
         }
       } else {
         sound.playRockHit(true);
         playHurtSound = false;
+      }
+    }
+
+    // Thorns reflection mechanic against melee attackers
+    if (options?.sourcePos && bonusesDmg.thorns > 0) {
+      for (const sk of this.skeletons.values()) {
+        if (sk.group.position.distanceTo(options.sourcePos) < 1.5) {
+          sk.hp -= bonusesDmg.thorns;
+          break;
+        }
       }
     }
 
@@ -13594,8 +14441,14 @@ export class BrzegEngine {
       : this.armorTier === 4
       ? 0.76
       : 1;
-    const actual = Math.max(1, Math.round(blockedDmg * armorMult));
+    // Last Stand mechanic: -18% damage below 30% HP; Ognista krew reduces fire/burn damage
+    const lastStandMult = this.hp <= this.getMaxHp() * 0.3 ? 0.82 : 1;
+    const isFireHit = /oparzeni|ognist|płom|pożar/i.test(label);
+    const dragonShieldFireMult = isFireHit && heldDefDmg?.id === 'shield_dragon' ? 0.5 : 1;
+    const fireMult = isFireHit ? bonusesDmg.fireResistMult * dragonShieldFireMult : 1;
+    const actual = Math.max(1, Math.round(blockedDmg * armorMult * lastStandMult * fireMult));
     this.hp = Math.max(0, this.hp - actual);
+    this.mechanics.adrenalineTimer = 4; // Adrenaline burst
     this.damageFlash = Math.max(this.damageFlash, Math.min(1, 0.48 + actual / 28));
     if (options?.blood !== false) {
       this.bloodSplatter = Math.min(1, Math.max(this.bloodSplatter, 0.5 + actual / 24));
@@ -13668,6 +14521,78 @@ export class BrzegEngine {
   }
 
   // ==================== TARGET CONTEXT PROMPT ====================
+
+  private updateBlueprintConstruction(dt: number): void {
+    if (this.bpBuildSoundTimer > 0) this.bpBuildSoundTimer = Math.max(0, this.bpBuildSoundTimer - dt);
+    const holdingBuild =
+      this.keys.has('KeyE') || (this.mouseDownLeft && !this.buildMode && !this.editingPieceId);
+    if (!holdingBuild || this.activeBoatId !== null || this.activeHorseId !== null) {
+      this.mechanics.activeBlueprintProgress = 0;
+      return;
+    }
+    const buildGroups = Array.from(this.builds.values())
+      .filter((b) => b.data.isBlueprint)
+      .map((b) => b.group);
+    if (buildGroups.length === 0) {
+      this.mechanics.activeBlueprintProgress = 0;
+      return;
+    }
+    const hit = this.raycastCenter(8.5, buildGroups);
+    if (!hit) {
+      this.mechanics.activeBlueprintProgress = 0;
+      return;
+    }
+    const buildId = hit.object.userData.buildId as string | undefined;
+    if (!buildId) {
+      this.mechanics.activeBlueprintProgress = 0;
+      return;
+    }
+    const v = this.builds.get(buildId);
+    if (!v || !v.data.isBlueprint) {
+      this.mechanics.activeBlueprintProgress = 0;
+      return;
+    }
+    const bonuses = this.getUpgradeBonuses();
+    const rate = 0.58 * bonuses.blueprintSpeedMult;
+    v.data.buildProgress = Math.min(1, (v.data.buildProgress ?? 0) + dt * rate);
+    this.mechanics.activeBlueprintProgress = v.data.buildProgress;
+
+    if (this.bpBuildSoundTimer <= 0) {
+      this.bpBuildSoundTimer = 0.24;
+      sound.playBuild();
+      this.swingTimer = 0.14;
+      this.spawnParticles(hit.point, '#59d0ff', 5);
+    }
+
+    if (v.data.buildProgress >= 1) {
+      v.data.isBlueprint = false;
+      v.data.buildProgress = 1;
+      const isNightNow = Math.sin((this.timeOfDay - 0.25) * Math.PI * 2) < -0.06;
+      if (isNightNow) {
+        // Fortyfikacja nocy (+12% HP)
+        v.data.maxHp = Math.round(v.data.maxHp * 1.12);
+        v.data.hp = v.data.maxHp;
+      }
+      rebuildPieceVisual(v, this.buildMats, false, true, (x, z) => this.getGroundHeight(x, z));
+      this.mechanics.blueprintsBuilt += 1;
+      this.mechanics.activeBlueprintProgress = 0;
+      this.hp = Math.min(this.getMaxHp(), this.hp + 4); // Błogosławieństwo młota
+      this.grantXp(15);
+      sound.playBuild();
+      this.spawnParticles(hit.point, '#9ae6ff', 14);
+      let refundMsg = '';
+      if (Math.random() < bonuses.blueprintRefund) {
+        const refundItem = MATERIAL_ITEM_MAP[v.data.material];
+        if (addItemToSlots(this.slots, refundItem, 1) > 0) {
+          refundMsg = ` · Odzyskano 1× ${ITEMS[refundItem].name}`;
+        }
+      }
+      const nightTag = isNightNow ? ' (Fortyfikacja nocy +12% HP)' : '';
+      this.pushToast(`Ukończono: ${PIECE_LABELS[v.data.type]}${nightTag}${refundMsg}`, 'gain');
+      this.sendNet({ type: 'world:upsert_build', build: v.data });
+      this.emitSnapshot();
+    }
+  }
 
   private updateTargetPrompt(): void {
     if (this.screen !== 'playing') {
@@ -13934,7 +14859,7 @@ export class BrzegEngine {
               { key: 'PPM', label: 'Blok / Parada' },
             ];
             this.targetPrompt = {
-              title: sk.isArmored ? 'Opancerzony szkielet' : 'Nocny szkielet',
+              title: sk.label,
               detail: `${Math.ceil(sk.hp)} / ${sk.maxHp} HP`,
               action: `[LPM] Uderz bronią (${dmg} obr.)`,
               progress: sk.hp / sk.maxHp,
@@ -14571,14 +15496,46 @@ export class BrzegEngine {
       const dmg = Math.max(1, Math.round(this.getWeaponPower() * this.getStrengthMult()));
       this.contextHints = [{ key: 'LPM', label: `Atakuj (${dmg} obr.)`, highlight: true }];
       this.targetPrompt = {
-        title: sk.isArmored ? 'Opancerzony szkielet' : 'Nocny szkielet',
+        title: sk.label,
         detail: `${Math.ceil(sk.hp)} / ${sk.maxHp} HP`,
         action: `[LPM] Uderz bronią (${dmg} obr.)`,
         progress: sk.hp / sk.maxHp,
       };
+    } else if (kind === 'fairy_altar') {
+      const placed = this.altarHeartsPlaced.size;
+      const heldCount =
+        countItem(this.slots, 'heart_kraken') +
+        countItem(this.slots, 'heart_monstrum') +
+        countItem(this.slots, 'heart_dragon');
+      this.contextHints = [
+        { key: 'E', label: heldCount > 0 ? 'Złóż Serce Tytana w ofierze' : 'Wymaga 3 Serc Tytanów', highlight: true },
+      ];
+      this.targetPrompt = {
+        title: 'Ołtarz Wróżki (Latająca Wyspa)',
+        detail: `Złożone serca: ${placed} / 3`,
+        action:
+          heldCount > 0
+            ? 'Naciśnij [E] aby złożyć Serce Tytana w ofierze!'
+            : 'Pokonaj Krakena, Monstrum i Smoka, aby zdobyć 3 serca.',
+        progress: placed / 3,
+      };
     } else if (kind === 'build') {
       const v = this.builds.get(hit.object.userData.buildId as string);
       if (!v) return;
+      if (v.data.isBlueprint) {
+        const pct = Math.round((v.data.buildProgress ?? 0) * 100);
+        this.contextHints = [
+          { key: 'E', label: 'Przytrzymaj — buduj szkic', highlight: true },
+          { key: 'B', label: 'Usuń szkic' },
+        ];
+        this.targetPrompt = {
+          title: `Szkic: ${PIECE_LABELS[v.data.type]} · ${MATERIAL_LABELS[v.data.material]}`,
+          detail: `${pct}%`,
+          action: 'Przytrzymaj [E] lub [LPM] aby zbudować',
+          progress: v.data.buildProgress ?? 0,
+        };
+        return;
+      }
       const isVariantPiece = hasPieceVariants(v.data.type);
       this.contextHints = [
         ...(isVariantPiece ? [{ key: 'F', label: 'Zmień styl elementu', highlight: true }] : []),
@@ -14635,7 +15592,7 @@ export class BrzegEngine {
     for (const v of this.builds.values()) {
       const b = v.data;
       const baseY = getPieceBaseY(b);
-      if (b.type === 'floor' || b.type === 'roof' || b.type === 'ramp') {
+      if (b.type === 'floor' || b.type === 'roof' || b.type === 'ramp' || b.type === 'stairs') {
         const cx = b.gx * CELL_W + CELL_W / 2;
         const cz = b.gz * CELL_W + CELL_W / 2;
         if (
@@ -14785,6 +15742,94 @@ export class BrzegEngine {
     this.isNearWarmth = nearCampfire || nearFurnace || nearLantern;
 
     const bonuses = this.getUpgradeBonuses();
+    // === Tick 50 New Gameplay Mechanics ===
+    if (this.mechanics.frenzyTimer > 0) {
+      this.mechanics.frenzyTimer = Math.max(0, this.mechanics.frenzyTimer - dt);
+      if (this.mechanics.frenzyTimer <= 0) this.mechanics.frenzyStacks = 0;
+    }
+    if (this.mechanics.harvestComboTimer > 0) {
+      this.mechanics.harvestComboTimer = Math.max(0, this.mechanics.harvestComboTimer - dt);
+      if (this.mechanics.harvestComboTimer <= 0) this.mechanics.harvestCombo = 0;
+    }
+    if (this.mechanics.secondWindCooldown > 0) {
+      this.mechanics.secondWindCooldown = Math.max(0, this.mechanics.secondWindCooldown - dt);
+    }
+    if (this.mechanics.adrenalineTimer > 0) {
+      this.mechanics.adrenalineTimer = Math.max(0, this.mechanics.adrenalineTimer - dt);
+    }
+    // Second Wind rescue burst
+    if (this.hp > 0 && this.hp <= this.getMaxHp() * 0.2 && this.mechanics.secondWindCooldown <= 0) {
+      this.mechanics.secondWindCooldown = 60;
+      this.hp = Math.min(this.getMaxHp(), this.hp + 28);
+      this.stamina = 100;
+      this.pushToast('Drugi oddech! +28 HP i pełna energia!', 'gold');
+    }
+    // Morning Dew thirst restoration at dawn
+    if (sunSin > 0.05 && sunSin < 0.25 && this.mechanics.dewDoneDay !== this.dayCount && !inWater) {
+      this.mechanics.dewDoneDay = this.dayCount;
+      this.thirst = Math.min(100, this.thirst + 14);
+      this.pushToast('Poranna rosa odświeża! (+14 pragnienia)', 'gain');
+    }
+    // Clotting: standing still slows bleeding
+    if (!isMoving && this.bleedSeverity > 0) {
+      this.bleedSeverity = Math.max(0, this.bleedSeverity - dt * 2.4);
+    }
+    // Campfire Sanctuary: bonus healing near lit fire
+    if (nearCampfire && this.hp < this.getMaxHp()) {
+      this.hp = Math.min(this.getMaxHp(), this.hp + dt * 0.85);
+    }
+    // Shipwright auto-repair while sailing gently
+    if (this.activeBoatId) {
+      const ab = this.boats.get(this.activeBoatId);
+      if (ab && typeof ab.data.hp === 'number' && typeof ab.data.maxHp === 'number' && ab.data.hp < ab.data.maxHp) {
+        ab.data.hp = Math.min(ab.data.maxHp, ab.data.hp + bonuses.hullRegen * dt);
+      }
+    }
+    // Glider thermal updrafts
+    if (this.isGliding) {
+      this.mechanics.updraftTimer -= dt;
+      if (this.mechanics.updraftTimer <= 0) {
+        this.mechanics.updraftTimer = 8;
+        this.playerPos.y += 2.2;
+        this.pushToast('Prąd termiczny unosi paralotnię!', 'gain');
+      }
+    }
+    // Pearl diver bonus discovery underwater
+    if (this.isUnderwater) {
+      this.mechanics.diveLootTimer -= dt;
+      if (this.mechanics.diveLootTimer <= 0) {
+        this.mechanics.diveLootTimer = 26;
+        if (Math.random() < 0.55) {
+          const item = Math.random() < 0.5 ? 'pearl' : 'amber';
+          if (addItemToSlots(this.slots, item, 1) > 0) {
+            this.pushToast(`Nurkowa gracja: znaleziono +1 ${item === 'pearl' ? 'Perła' : 'Bursztyn'}!`, 'gold');
+          }
+        }
+      }
+    }
+    // Lucky find periodic wander bonus
+    if (!inWater && this.activeBoatId === null && isMoving) {
+      this.mechanics.luckyFindTimer -= dt;
+      if (this.mechanics.luckyFindTimer <= 0) {
+        this.mechanics.luckyFindTimer = 55;
+        const gifts: ItemId[] = ['berries', 'wood', 'ancient_coin'];
+        const pick = gifts[Math.floor(Math.random() * gifts.length)];
+        if (addItemToSlots(this.slots, pick, 1) > 0) {
+          this.pushToast(`Fart rozbitka: +1 ${pick === 'berries' ? 'Jagody' : pick === 'wood' ? 'Drewno' : 'Starożytna moneta'}!`, 'gold');
+        }
+      }
+    }
+    // Starlight mastery night wave
+    if (sunSin < -0.1) {
+      this.mechanics.starlightTimer -= dt;
+      if (this.mechanics.starlightTimer <= 0) {
+        this.mechanics.starlightTimer = 60;
+        this.stamina = Math.min(100, this.stamina + 35);
+        this.grantXp(16);
+        this.pushToast('Gwiezdna aura: +35 energii i +16 PD!', 'gold');
+      }
+    }
+
     // Stamina drain / regeneration (scaled by hunger strength, thirst & upgrade bonuses)
     if (wantsSprint && isMoving) {
       const drainRate = (this.activeHorseId !== null ? 11 : inWater ? 14 : 16) * bonuses.staminaCostMult;
@@ -15071,7 +16116,13 @@ export class BrzegEngine {
     }
 
     const bonuses = this.getUpgradeBonuses();
-    const targetFov = this.isSpyglassZoom ? 24 : 72;
+    const targetFov = this.isSpyglassZoom
+      ? 24
+      : this.isCrouching
+      ? 65
+      : this.isDoubleShiftSprinting && this.keys.has('KeyW')
+      ? 76
+      : 72;
     if (Math.abs(this.camera.fov - targetFov) > 0.02) {
       this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 14, dt);
       this.camera.updateProjectionMatrix();
@@ -15080,6 +16131,7 @@ export class BrzegEngine {
     const forward = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0);
     const right = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
     const wantsSprint =
+      this.isDoubleShiftSprinting &&
       (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) &&
       forward > 0 &&
       this.hunger > 4 &&
@@ -15168,7 +16220,7 @@ export class BrzegEngine {
           speedNow = Math.min(20, speedNow);
         }
 
-        const waveY = getWaterSurfaceY(bv.data.x, bv.data.z, this.elapsedSeconds);
+        const waveY = getWaterSurfaceY(bv.data.x, bv.data.z, this.elapsedSeconds, 1 + this.waterUniforms.uStorm.value);
         bv.group.position.set(bv.data.x, waveY, bv.data.z);
         bv.group.rotation.y = bv.data.rotY;
 
@@ -15437,13 +16489,22 @@ export class BrzegEngine {
       : 1;
     const frostSpeedMult = this.isCreative ? 1 : 1 - this.frostSeverity * 0.28;
     const coldMult = !this.isCreative && this.isCold ? 0.78 : 1;
-    const baseSpeed = wantsSprint ? SPRINT_SPEED : WALK_SPEED;
-    let speed = inWater
+    const stormSpeedMult = this.weather === 'storm' ? 1.12 : 1;
+    const isNightNow = Math.sin((this.timeOfDay - 0.25) * Math.PI * 2) < -0.06;
+    const nightSpeedMult = isNightNow ? this.getUpgradeBonuses().nightSpeedMult : 1;
+    const baseSpeed = wantsSprint
+      ? SPRINT_SPEED
+      : this.isCrouching
+      ? WALK_SPEED * 0.52
+      : WALK_SPEED;
+    let speed = (inWater
       ? (wantsSprint ? 7.2 : 4.8) * frostSpeedMult * limpSpeedMult
       : (!this.isCreative && this.hunger <= 0 ? WALK_SPEED * 0.72 : baseSpeed) *
         coldMult *
         frostSpeedMult *
-        limpSpeedMult;
+        limpSpeedMult) *
+      stormSpeedMult *
+      nightSpeedMult;
     if (this.isFlying) {
       speed = wantsSprint ? 26.0 : 14.0;
     } else if (this.isGliding) {
@@ -15676,9 +16737,54 @@ export class BrzegEngine {
       this.playerPos.z,
       this.playerPos.y
     );
+    // Solid boat hull pushback so player cannot clip sideways through hulls when swimming/walking near ships
+    if (this.activeBoatId === null) {
+      for (const bv of this.boats.values()) {
+        const m = getBoatDeckMetrics(bv.data.tier ?? 1);
+        const waveY = getWaterSurfaceY(bv.data.x, bv.data.z, this.elapsedSeconds, 1 + this.waterUniforms.uStorm.value);
+        const deckTop = waveY + m.deckY;
+        if (this.playerPos.y >= deckTop - 0.55) continue;
+        const dx = this.playerPos.x - bv.data.x;
+        const dz = this.playerPos.z - bv.data.z;
+        const cosR = Math.cos(bv.data.rotY);
+        const sinR = Math.sin(bv.data.rotY);
+        const lx = dx * cosR - dz * sinR;
+        const lz = dx * sinR + dz * cosR;
+        const hW = m.halfWidth + PLAYER_RADIUS + 0.12;
+        const minZ = m.minZ - PLAYER_RADIUS - 0.12;
+        const maxZ = m.maxZ + PLAYER_RADIUS + 0.12;
+        if (Math.abs(lx) < hW && lz > minZ && lz < maxZ) {
+          const penX = hW - Math.abs(lx);
+          const penZMin = lz - minZ;
+          const penZMax = maxZ - lz;
+          let pushLx = 0;
+          let pushLz = 0;
+          if (penX <= penZMin && penX <= penZMax) {
+            pushLx = lx >= 0 ? penX : -penX;
+          } else if (penZMin <= penZMax) {
+            pushLz = -penZMin;
+          } else {
+            pushLz = penZMax;
+          }
+          // Inverse back to world (M_y(+rotY))
+          this.playerPos.x += pushLx * cosR + pushLz * sinR;
+          this.playerPos.z += -pushLx * sinR + pushLz * cosR;
+        }
+      }
+    }
+
     const deckHit = this.getBoatDeckAt(this.playerPos.x, this.playerPos.z);
     const boatDeckY = deckHit ? deckHit.y : -999;
-    const supportY = Math.max(groundY, buildY, boatDeckY);
+    // Floating Sky Island solid top deck (player MUST build up with stairs/ramps/floors to reach y=62!)
+    const distSkyIsl = Math.hypot(
+      this.playerPos.x - FLOATING_ISLAND.x,
+      this.playerPos.z - FLOATING_ISLAND.z
+    );
+    const skyIslandY =
+      distSkyIsl <= FLOATING_ISLAND.radius && this.playerPos.y >= FLOATING_ISLAND.y - 2.2
+        ? FLOATING_ISLAND.y
+        : -999;
+    const supportY = Math.max(groundY, buildY, boatDeckY, skyIslandY);
     const fallImpactSpeed = !this.onGround && !inWater && this.playerVel.y < 0 ? -this.playerVel.y : 0;
 
     if (this.playerPos.y <= supportY) {
@@ -15785,9 +16891,29 @@ export class BrzegEngine {
     const shakeY =
       this.cameraShakeTimer > 0 ? (Math.random() - 0.5) * this.cameraShakeIntensity * 2 : 0;
 
-    const camY = this.playerPos.y + PLAYER_EYE_HEIGHT + bobY;
+    const stormRoll =
+      this.stormDistortion > 0.04
+        ? (Math.sin(this.elapsedSeconds * 5.3) * 0.048 + Math.sin(this.elapsedSeconds * 11.7) * 0.024) *
+          this.stormDistortion
+        : 0;
+    const stormJitterX =
+      this.stormDistortion > 0.04 ? (Math.random() - 0.5) * 0.028 * this.stormDistortion : 0;
+    const stormJitterY =
+      this.stormDistortion > 0.04 ? (Math.random() - 0.5) * 0.028 * this.stormDistortion : 0;
+    this.crouchCamOffset = THREE.MathUtils.damp(
+      this.crouchCamOffset,
+      this.isCrouching ? -0.68 : 0,
+      14,
+      dt
+    );
+    const camY = this.playerPos.y + PLAYER_EYE_HEIGHT + this.crouchCamOffset + bobY * (this.isCrouching ? 0.35 : 1);
     this.camera.position.set(this.playerPos.x, camY, this.playerPos.z);
-    this.camera.rotation.set(this.pitch + shakeX, this.yaw + shakeY, limpRoll, 'YXZ');
+    this.camera.rotation.set(
+      this.pitch + shakeX + stormJitterX,
+      this.yaw + shakeY + stormJitterY,
+      limpRoll + stormRoll,
+      'YXZ'
+    );
 
     // Underwater breath & bubble particles (oxygen bar is shown ONLY while submerged)
     const nowSubmerged = camY < waterSurfaceY - 0.04;
@@ -15826,30 +16952,66 @@ export class BrzegEngine {
       this.oxygen = Math.min(100, this.oxygen + 28 * dt);
     }
 
-    // Held viewmodel swing & sway
+    // Held viewmodel swing, recoil & sway
+    const heldDefVm = this.slots[this.selectedHotbar]
+      ? ITEMS[this.slots[this.selectedHotbar]!.itemId]
+      : undefined;
+    const heldKindVm = heldDefVm?.weaponKind;
+    const isRangedVm =
+      heldDefVm?.id === 'bow' ||
+      heldDefVm?.id === 'pirate_pistol' ||
+      heldKindVm === 'bow' ||
+      heldKindVm === 'crossbow' ||
+      heldKindVm === 'pistol' ||
+      heldKindVm === 'war_machine';
+    const isShieldVm = heldKindVm === 'shield';
+
     let swingAngle = 0;
     let swingZ = 0;
     if (this.swingTimer > 0) {
       this.swingTimer = Math.max(0, this.swingTimer - dt);
       const t = 1 - this.swingTimer / 0.24;
-      const arc = Math.sin(t * Math.PI);
-      swingAngle = -arc * 1.15;
-      swingZ = -arc * 0.18;
+      const arc = Math.sin(Math.min(1, Math.max(0, t)) * Math.PI);
+      if (isRangedVm) {
+        swingAngle = arc * 0.24;
+        swingZ = arc * 0.14;
+      } else {
+        swingAngle = -arc * 1.15;
+        swingZ = -arc * 0.18;
+      }
     }
     if (this.isBlocking) {
-      this.handRoot.position.set(0.14, -0.18, -0.58);
-      this.handRoot.rotation.set(0.15, 0.85, 0.92);
+      if (isShieldVm) {
+        this.handRoot.position.set(0.08, -0.14, -0.5);
+        this.handRoot.rotation.set(0.02, 0.36, -0.04);
+      } else {
+        this.handRoot.position.set(0.14, -0.18, -0.58);
+        this.handRoot.rotation.set(0.15, 0.85, 0.92);
+      }
     } else if (this.isSpyglassZoom) {
       this.handRoot.position.set(0.06, -0.08, -0.46);
       this.handRoot.rotation.set(0, 0, 0);
     } else {
-      this.handRoot.position.set(
-        0.46 + Math.cos(this.walkBobPhase * 0.5) * 0.015 * Math.min(hSpeed / 6, 1),
-        -0.34 + Math.abs(Math.sin(this.walkBobPhase)) * -0.02 * Math.min(hSpeed / 6, 1),
-        -0.68 + swingZ
-      );
-      this.handRoot.rotation.set(swingAngle, 0.18, swingAngle * 0.25);
+      const bobX = Math.cos(this.walkBobPhase * 0.5) * 0.015 * Math.min(hSpeed / 6, 1);
+      const bobY = Math.abs(Math.sin(this.walkBobPhase)) * -0.02 * Math.min(hSpeed / 6, 1);
+      if (isShieldVm) {
+        this.handRoot.position.set(0.42 + bobX, -0.28 + bobY, -0.62 + swingZ);
+        this.handRoot.rotation.set(swingAngle * 0.35, 0.18, swingAngle * 0.15);
+      } else if (heldKindVm === 'pistol' || heldKindVm === 'war_machine' || heldDefVm?.id === 'pirate_pistol') {
+        this.handRoot.position.set(0.36 + bobX, -0.26 + bobY, -0.58 + swingZ);
+        this.handRoot.rotation.set(swingAngle, 0.06, 0);
+      } else if (heldKindVm === 'crossbow') {
+        this.handRoot.position.set(0.34 + bobX, -0.24 + bobY, -0.56 + swingZ);
+        this.handRoot.rotation.set(swingAngle, 0.08, 0);
+      } else if (heldKindVm === 'bow') {
+        this.handRoot.position.set(0.38 + bobX, -0.26 + bobY, -0.56 + swingZ);
+        this.handRoot.rotation.set(swingAngle * 0.6, 0.06, 0);
+      } else {
+        this.handRoot.position.set(0.46 + bobX, -0.34 + bobY, -0.68 + swingZ);
+        this.handRoot.rotation.set(swingAngle, 0.18, swingAngle * 0.25);
+      }
     }
+    animateHeldWeapon(this.handRoot, this.elapsedSeconds);
 
     // Continuous hold-LPM harvesting
     if (this.harvestCooldown > 0) this.harvestCooldown -= dt;
@@ -15858,9 +17020,1284 @@ export class BrzegEngine {
     }
   }
 
+  // ==================== TITAN BOSSES (KRAKEN, MONSTRUM, JAPANESE DRAGON) ====================
+
+  private spawnTitans(): void {
+    if (!this.kraken) {
+      this.kraken = createKraken();
+      this.scene.add(this.kraken.root);
+    }
+    if (!this.monstrum) {
+      const gy = Math.max(WATER_LEVEL + 0.5, this.getGroundHeight(MONSTRUM_ARENA.x, MONSTRUM_ARENA.z));
+      this.monstrum = createMonstrum(gy);
+      this.scene.add(this.monstrum.root);
+    }
+    if (!this.dragon) {
+      this.dragon = createJapaneseDragon();
+      this.scene.add(this.dragon.root);
+    }
+    if (!this.floatingIsland) {
+      this.floatingIsland = createFloatingIsland();
+      this.scene.add(this.floatingIsland.root);
+    }
+    this.syncFairyAltarVisuals();
+  }
+
+  private syncFairyAltarVisuals(): void {
+    if (!this.floatingIsland) return;
+    (['kraken', 'monstrum', 'dragon'] as TitanId[]).forEach((id) => {
+      this.floatingIsland!.pedestalHearts[id].visible = this.altarHeartsPlaced.has(id);
+    });
+  }
+
+  private spawnTitanHeartDrop(id: TitanId, x: number, y: number, z: number): void {
+    const group = createTitanHeartDropMesh(id);
+    group.position.set(x, y, z);
+    this.scene.add(group);
+    this.titanHeartDrops.push({ id, group, x, y, z, bobPhase: Math.random() * Math.PI * 2 });
+    const names: Record<TitanId, string> = {
+      kraken: 'Serce Krakena',
+      monstrum: 'Serce Monstrum',
+      dragon: 'Serce Smoka',
+    };
+    this.pushToast(`Wypadło ${names[id]}! Zanieś 3 serca do Ołtarza Wróżki na latającej wyspie!`, 'gold');
+  }
+
+  private collectTitanHeartDrop(index: number): void {
+    const hd = this.titanHeartDrops[index];
+    if (!hd) return;
+    const itemId: ItemId =
+      hd.id === 'kraken' ? 'heart_kraken' : hd.id === 'monstrum' ? 'heart_monstrum' : 'heart_dragon';
+    addItemToSlots(this.slots, itemId, 1);
+    disposeTitanGroup(hd.group);
+    this.scene.remove(hd.group);
+    this.titanHeartDrops.splice(index, 1);
+    sound.playLevelUp();
+    this.pushToast(`Zebrano: ${ITEMS[itemId].name}! (${this.altarHeartsPlaced.size + countItem(this.slots, 'heart_kraken') + countItem(this.slots, 'heart_monstrum') + countItem(this.slots, 'heart_dragon')}/3)`, 'gold');
+    this.emitSnapshot();
+  }
+
+  private spawnDeathDebris(origin: THREE.Vector3, color: string, count: number, speed: number): void {
+    for (let i = 0; i < count; i++) {
+      const size = 0.45 + Math.random() * 0.95;
+      const mesh = new THREE.Mesh(
+        new THREE.DodecahedronGeometry(size, 0),
+        new THREE.MeshStandardMaterial({
+          color,
+          emissive: color,
+          emissiveIntensity: 0.7,
+          roughness: 0.45,
+        })
+      );
+      mesh.position.copy(origin);
+      this.scene.add(mesh);
+      const ang = Math.random() * Math.PI * 2;
+      const spd = (0.35 + Math.random() * 0.85) * speed;
+      this.deathDebris.push({
+        mesh,
+        vel: new THREE.Vector3(Math.cos(ang) * spd, (0.5 + Math.random() * 0.9) * speed, Math.sin(ang) * spd),
+        life: 1.9 + Math.random() * 1.1,
+        maxLife: 2.8,
+      });
+    }
+  }
+
+  private tryOfferHeartsToFairyAltar(): void {
+    const map: { id: TitanId; itemId: ItemId }[] = [
+      { id: 'kraken', itemId: 'heart_kraken' },
+      { id: 'monstrum', itemId: 'heart_monstrum' },
+      { id: 'dragon', itemId: 'heart_dragon' },
+    ];
+    let placedNow = 0;
+    for (const entry of map) {
+      if (!this.altarHeartsPlaced.has(entry.id) && countItem(this.slots, entry.itemId) > 0) {
+        removeItemFromSlots(this.slots, entry.itemId, 1);
+        this.altarHeartsPlaced.add(entry.id);
+        placedNow++;
+      }
+    }
+    this.syncFairyAltarVisuals();
+    if (placedNow > 0) {
+      sound.playLevelUp();
+      this.spawnParticles(
+        new THREE.Vector3(FLOATING_ISLAND.x, FLOATING_ISLAND.y + 4, FLOATING_ISLAND.z),
+        '#fff0a6',
+        36
+      );
+      if (this.altarHeartsPlaced.size >= 3) {
+        // GRAND FINALE — GAME COMPLETED!
+        this.exitPointerLock();
+        this.screen = 'victory';
+        sound.playLevelUp();
+        sound.playDragonRoar();
+        this.pushToast('Złożono 3 Serca Tytanów! Ołtarz Wróżki rozbłysnął — ukończyłeś grę!', 'gold');
+      } else {
+        this.pushToast(
+          `Złożono serce w Ołtarzu Wróżki (${this.altarHeartsPlaced.size}/3)!`,
+          'gold'
+        );
+      }
+      this.emitSnapshot();
+    } else if (this.altarHeartsPlaced.size >= 3) {
+      this.exitPointerLock();
+      this.screen = 'victory';
+      this.emitSnapshot();
+    } else {
+      this.pushToast(
+        `Ołtarz Wróżki wymaga 3 Serc Tytanów (${this.altarHeartsPlaced.size}/3). Pokonaj Krakena, Monstrum i Smoka!`,
+        'warn'
+      );
+    }
+  }
+
+  public continueAfterVictory(): void {
+    this.screen = 'playing';
+    this.requestPointerLock();
+    this.emitSnapshot();
+  }
+
+  public returnToTitleFromVictory(): void {
+    this.exitPointerLock();
+    this.screen = 'title';
+    this.emitSnapshot();
+  }
+
+  private handleTitanHitObject(obj: THREE.Object3D, hitPoint: THREE.Vector3, dmg: number): void {
+    const tId = obj.userData.titanId as string | undefined;
+    if (tId === 'kraken') {
+      if (obj.userData.part === 'tentacle') {
+        this.damageKrakenTentacle(obj.userData.tentacleIndex as number, dmg, hitPoint);
+      } else {
+        this.damageKrakenHead(dmg, hitPoint);
+      }
+    } else if (tId === 'monstrum') {
+      this.damageMonstrum(dmg, hitPoint);
+    } else if (tId === 'dragon') {
+      this.damageDragon(dmg, hitPoint);
+    }
+  }
+
+  private tryHitTitanWithSphere(pos: THREE.Vector3, pad: number, dmg: number): boolean {
+    if (this.kraken && this.kraken.alive) {
+      // Head hitbox (massive cephalopod mantle — 5000 HP!)
+      const hdx = pos.x - this.kraken.x;
+      const hdy = pos.y - (this.kraken.headY + 7.5);
+      const hdz = pos.z - this.kraken.z;
+      if (Math.hypot(hdx, hdz) <= 11.5 + pad && Math.abs(hdy) <= 15 + pad) {
+        this.damageKrakenHead(dmg, pos);
+        return true;
+      }
+      // 8 Tentacles (800 HP each)
+      for (const ten of this.kraken.tentacles) {
+        if (!ten.alive) continue;
+        const dTip = pos.distanceTo(ten.tipWorldPos);
+        const dMid = pos.distanceTo(ten.midWorldPos);
+        const dBase = Math.hypot(
+          pos.x - (this.kraken.x + Math.cos(ten.baseAngle) * 25),
+          pos.z - (this.kraken.z + Math.sin(ten.baseAngle) * 25)
+        );
+        if (dTip <= 4.5 + pad || dMid <= 4.8 + pad || (dBase <= 4.2 + pad && pos.y >= -2 && pos.y <= 14)) {
+          this.damageKrakenTentacle(ten.index, dmg, pos);
+          return true;
+        }
+      }
+    }
+    if (this.monstrum && this.monstrum.alive) {
+      const dx = pos.x - this.monstrum.x;
+      const dz = pos.z - this.monstrum.z;
+      const dy = pos.y - (this.monstrum.y + 6.5);
+      if (Math.hypot(dx, dz) <= 5.2 + pad && Math.abs(dy) <= 7.8 + pad) {
+        this.damageMonstrum(dmg, pos);
+        return true;
+      }
+    }
+    if (this.dragon && this.dragon.alive) {
+      // Generous hit detection across dragon head & all 26 serpentine segments
+      for (let i = 0; i < this.dragon.segments.length; i += 2) {
+        const segPos = this.dragon.segments[i].position;
+        if (pos.distanceTo(segPos) <= (i === 0 ? 6.5 : 4.6) + pad) {
+          this.damageDragon(dmg, pos);
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private damageKrakenHead(dmg: number, hitPoint: THREE.Vector3): void {
+    const kr = this.kraken;
+    if (!kr || !kr.alive || kr.dying) return;
+    kr.hp = Math.max(0, kr.hp - dmg);
+    kr.hitFlash = 0.16;
+    this.spawnParticles(hitPoint, '#5ef2de', 10);
+    if (kr.hp <= 0) {
+      kr.dying = true;
+      kr.deathTimer = 2.4;
+      kr.deathBlastCount = 0;
+      kr.defeatedAt = this.elapsedSeconds;
+      sound.playKrakenRoar();
+      this.cameraShakeTimer = Math.max(this.cameraShakeTimer, 1.4);
+      this.cameraShakeIntensity = Math.max(this.cameraShakeIntensity, 0.06);
+      this.pushToast('Kraken Otchłani pada! Nadchodzi gigantyczna eksplozja!', 'gold');
+      this.emitSnapshot();
+    }
+  }
+
+  private damageKrakenTentacle(index: number, dmg: number, hitPoint: THREE.Vector3): void {
+    const kr = this.kraken;
+    if (!kr || !kr.alive || kr.dying) return;
+    const ten = kr.tentacles[index];
+    if (!ten || !ten.alive) return;
+    ten.hp = Math.max(0, ten.hp - dmg);
+    ten.hitFlash = 0.18;
+    this.spawnParticles(hitPoint, '#6bf0e2', 8);
+    if (ten.hp <= 0) {
+      ten.alive = false;
+      ten.regrowTimer = 18 + Math.random() * 8;
+      ten.group.visible = false;
+      sound.playTentacleSlam();
+      this.spawnParticles(ten.midWorldPos.clone(), '#c4f5ff', 22);
+      this.grantXp(120);
+      this.pushToast(`Zniszczono mackę (${TENTACLE_ROLE_LABELS[ten.role]})! Odrośnie za ${Math.round(ten.regrowTimer)}s.`, 'gain');
+    }
+  }
+
+  private damageMonstrum(dmg: number, hitPoint: THREE.Vector3): void {
+    const m = this.monstrum;
+    if (!m || !m.alive || m.dying) return;
+    // Slight steel shield deflection chance when struck from front-left!
+    const toPlayerX = this.playerPos.x - m.x;
+    const toPlayerZ = this.playerPos.z - m.z;
+    const angleToPlayer = Math.atan2(toPlayerX, toPlayerZ);
+    const rel = Math.atan2(Math.sin(angleToPlayer - m.rotY), Math.cos(angleToPlayer - m.rotY));
+    let actual = dmg;
+    if (rel > -1.35 && rel < -0.15) {
+      actual = Math.max(1, Math.round(dmg * 0.65));
+      this.spawnParticles(hitPoint, '#d8e7ff', 10);
+    } else {
+      this.spawnParticles(hitPoint, '#ff6242', 10);
+    }
+    m.hp = Math.max(0, m.hp - actual);
+    m.hitFlash = 0.16;
+    if (m.hp <= 0) {
+      m.dying = true;
+      m.deathTimer = 2.4;
+      m.deathBlastCount = 0;
+      sound.playGuardianSlam();
+      this.cameraShakeTimer = Math.max(this.cameraShakeTimer, 1.3);
+      this.cameraShakeIntensity = Math.max(this.cameraShakeIntensity, 0.055);
+      this.pushToast('Szkielet Monstrum rozpada się w wybuchu!', 'gold');
+      this.emitSnapshot();
+    }
+  }
+
+  private damageDragon(dmg: number, hitPoint: THREE.Vector3): void {
+    const dr = this.dragon;
+    if (!dr || !dr.alive || dr.dying) return;
+    dr.hp = Math.max(0, dr.hp - dmg);
+    dr.hitFlash = 0.15;
+    if (!dr.aggro) {
+      dr.aggro = true;
+      dr.aggroTimer = 32;
+      dr.aggroAngle = Math.atan2(dr.headPos.z - this.playerPos.z, dr.headPos.x - this.playerPos.x);
+      dr.breathCooldown = 1.6;
+      dr.meteorCooldown = 2.6;
+      sound.playDragonRoar();
+      this.pushToast('Ryūjin wpadł w szał! Walka rozpoczęta — smok jest szybki i agresywny!', 'warn');
+    } else {
+      dr.aggroTimer = 32;
+    }
+    this.spawnParticles(hitPoint, '#ffae3d', 12);
+    if (dr.hp <= 0) {
+      dr.dying = true;
+      dr.deathTimer = 2.8;
+      dr.deathBlastCount = 0;
+      dr.breathActive = false;
+      dr.breathCone.visible = false;
+      dr.breathCore.visible = false;
+      sound.playDragonRoar();
+      this.cameraShakeTimer = Math.max(this.cameraShakeTimer, 1.8);
+      this.cameraShakeIntensity = Math.max(this.cameraShakeIntensity, 0.065);
+      this.pushToast('Ryūjin wybucha na niebie! Złote serce spada na wyspę!', 'gold');
+      this.emitSnapshot();
+    }
+  }
+
+  private spawnTitanProjectile(
+    pos: THREE.Vector3,
+    vel: THREE.Vector3,
+    kind: 'bone_orb' | 'meteor',
+    damage: number,
+    label: string,
+    life: number
+  ): void {
+    const mesh = new THREE.Mesh(
+      new THREE.SphereGeometry(kind === 'meteor' ? 1.85 : 0.72, 10, 8),
+      new THREE.MeshBasicMaterial({
+        color: kind === 'meteor' ? '#ff6a14' : '#ff3026',
+      })
+    );
+    mesh.position.copy(pos);
+    this.scene.add(mesh);
+    this.titanProjectiles.push({
+      mesh,
+      pos: pos.clone(),
+      vel: vel.clone(),
+      life,
+      damage,
+      kind,
+      label,
+      radius: kind === 'meteor' ? 2.4 : 1.15,
+    });
+  }
+
+  private spawnTitanHazard(
+    x: number,
+    y: number,
+    z: number,
+    radius: number,
+    life: number,
+    damagePerSec: number,
+    kind: 'blood_trail' | 'fire_patch'
+  ): void {
+    if (this.titanHazards.length > 48) {
+      const old = this.titanHazards.shift()!;
+      this.scene.remove(old.mesh);
+      old.mesh.geometry.dispose();
+      (old.mesh.material as THREE.Material).dispose();
+    }
+    const mesh = new THREE.Mesh(
+      new THREE.CircleGeometry(radius, 18),
+      new THREE.MeshBasicMaterial({
+        color: kind === 'fire_patch' ? '#ff6210' : '#a81414',
+        transparent: true,
+        opacity: kind === 'fire_patch' ? 0.65 : 0.58,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    mesh.rotation.x = -Math.PI * 0.5;
+    mesh.position.set(x, y + 0.16, z);
+    this.scene.add(mesh);
+    this.titanHazards.push({
+      mesh,
+      x,
+      y,
+      z,
+      radius,
+      life,
+      maxLife: life,
+      damagePerSec,
+      kind,
+      tickTimer: 0.25,
+    });
+  }
+
+  private spawnTitanShockwave(x: number, y: number, z: number, maxRadius: number): void {
+    const mesh = new THREE.Mesh(
+      new THREE.RingGeometry(0.9, 2.2, 32),
+      new THREE.MeshBasicMaterial({
+        color: '#ff4226',
+        transparent: true,
+        opacity: 0.88,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    mesh.rotation.x = -Math.PI * 0.5;
+    mesh.position.set(x, y + 0.3, z);
+    this.scene.add(mesh);
+    this.titanShockwaves.push({
+      mesh,
+      radius: 1.5,
+      maxRadius,
+      life: 0.72,
+      maxLife: 0.72,
+    });
+  }
+
+  private updateTitans(dt: number, elapsed: number): void {
+    if (this.titanRoarCooldown > 0) this.titanRoarCooldown = Math.max(0, this.titanRoarCooldown - dt);
+    if (this.burningTimer > 0) {
+      this.burningTimer = Math.max(0, this.burningTimer - dt);
+      this.burningTick -= dt;
+      if (this.burningTick <= 0) {
+        this.burningTick = 0.65;
+        this.applyPlayerDamage(5, 'Płomienie smoka (Oparzenie)', { playHurt: false });
+      }
+    }
+
+    // ---- 1. KRAKEN (5000 HP Head, 8×800 HP Tentacles with random roles, 2 Tornadoes, Wild Storm & Screen Distortion) ----
+    if (this.kraken) {
+      const kr = this.kraken;
+      if (kr.dying) {
+        kr.deathTimer -= dt;
+        const p = 1 - Math.max(0, kr.deathTimer / 2.4);
+        kr.headGroup.scale.setScalar(1 + Math.sin(p * Math.PI) * 0.42);
+        kr.headGroup.rotation.z = Math.sin(elapsed * 32) * 0.25;
+        kr.headSkinMat.emissive.set(Math.floor(elapsed * 18) % 2 === 0 ? '#6effec' : '#ffffff');
+        kr.headSkinMat.emissiveIntensity = 2.6;
+        if (kr.deathBlastCount < 4 && p >= kr.deathBlastCount * 0.24) {
+          kr.deathBlastCount++;
+          sound.playCannonImpact(false);
+          const pos = new THREE.Vector3(kr.x + (Math.random() - 0.5) * 14, kr.headY + 4 + Math.random() * 10, kr.z + (Math.random() - 0.5) * 14);
+          this.spawnDeathDebris(pos, '#4de8d5', 9, 20);
+          this.spawnTitanShockwave(kr.x, WATER_LEVEL + 0.5, kr.z, 36);
+        }
+        if (kr.deathTimer <= 0) {
+          kr.dying = false;
+          kr.alive = false;
+          this.stormDistortion = 0;
+          addItemToSlots(this.slots, 'ancient_coin', 25);
+          addItemToSlots(this.slots, 'pearl', 8);
+          addItemToSlots(this.slots, 'crystal_shard', 10);
+          addItemToSlots(this.slots, 'treasure_map', 2);
+          this.grantXp(2200);
+          this.spawnDeathDebris(new THREE.Vector3(kr.x, 8, kr.z), '#5ef2de', 22, 26);
+          if (!kr.heartDropped) {
+            kr.heartDropped = true;
+            this.spawnTitanHeartDrop('kraken', kr.x, 2.8, kr.z);
+          }
+          this.emitSnapshot();
+        }
+      } else if (!kr.alive) {
+        kr.root.position.y = THREE.MathUtils.damp(kr.root.position.y, -34, 1.4, dt);
+        this.stormDistortion = THREE.MathUtils.damp(this.stormDistortion, 0, 2.0, dt);
+      } else {
+        kr.bobPhase += dt * 1.15;
+        kr.headY = 7.8 + Math.sin(kr.bobPhase) * 2.2;
+        kr.headGroup.position.y = kr.headY;
+        const dxP = this.playerPos.x - kr.x;
+        const dzP = this.playerPos.z - kr.z;
+        const distK = Math.hypot(dxP, dzP);
+        kr.headGroup.rotation.y = Math.atan2(dxP, dzP);
+        if (kr.hitFlash > 0) {
+          kr.hitFlash = Math.max(0, kr.hitFlash - dt);
+          kr.headSkinMat.emissive.set('#28ffe3');
+          kr.headSkinMat.emissiveIntensity = kr.hitFlash * 6.0;
+        } else {
+          kr.headSkinMat.emissiveIntensity = 0;
+        }
+
+        // Wild storm weather & strong screen distortion near Kraken!
+        if (distK < 250) {
+          const proximity = THREE.MathUtils.clamp(1 - (distK - 35) / 215, 0.25, 1);
+          this.stormDistortion = THREE.MathUtils.damp(this.stormDistortion, proximity, 2.6, dt);
+          this.weather = 'storm';
+          this.weatherTimer = Math.max(this.weatherTimer, 20);
+          this.windStrength = THREE.MathUtils.lerp(this.windStrength, 2.4, dt * 1.5);
+          if (Math.random() < dt * 0.25) {
+            this.lightningFlash = Math.max(this.lightningFlash, 0.75);
+          }
+          if (distK < 150 && this.titanRoarCooldown <= 0) {
+            this.titanRoarCooldown = 18;
+            sound.playKrakenRoar();
+            this.cameraShakeTimer = Math.max(this.cameraShakeTimer, 0.65);
+            this.cameraShakeIntensity = Math.max(this.cameraShakeIntensity, 0.045);
+          }
+        } else {
+          this.stormDistortion = THREE.MathUtils.damp(this.stormDistortion, 0, 2.0, dt);
+        }
+
+        // 2 Swirling Tornadoes around the Kraken
+        for (const tor of kr.tornadoes) {
+          tor.angle += tor.speed * dt;
+          const rMod = tor.orbitRadius + Math.sin(elapsed * 0.6 + tor.orbitRadius) * 18;
+          const lx = Math.cos(tor.angle) * rMod;
+          const lz = Math.sin(tor.angle) * rMod;
+          tor.x = kr.x + lx;
+          tor.z = kr.z + lz;
+          tor.group.position.set(lx, 0, lz);
+          for (let ri = 0; ri < tor.ribbons.length; ri++) {
+            tor.ribbons[ri].rotation.z += dt * (4.2 - ri * 0.22);
+            tor.ribbons[ri].position.x = Math.sin(elapsed * 2.5 + ri * 0.65) * (1.1 + ri * 0.35);
+          }
+          // Pull & damage player or ship caught in tornado!
+          const td = Math.hypot(this.playerPos.x - tor.x, this.playerPos.z - tor.z);
+          if (td < 24 && this.screen === 'playing') {
+            const pullStr = (1 - td / 24) * 11;
+            const pxn = (tor.x - this.playerPos.x) / Math.max(0.5, td);
+            const pzn = (tor.z - this.playerPos.z) / Math.max(0.5, td);
+            this.playerVel.x += (pxn * 0.7 - pzn * 0.9) * pullStr * dt;
+            this.playerVel.z += (pzn * 0.7 + pxn * 0.9) * pullStr * dt;
+            if (td < 10 && Math.random() < dt * 1.4) {
+              this.applyPlayerDamage(7, 'Tornado Krakena', { sourcePos: new THREE.Vector3(tor.x, 2, tor.z) });
+            }
+          }
+        }
+
+        // 8 Articulated Tentacles (800 HP each, random roles, regrow after death!)
+        const targetShip = this.activeBoatId ? this.boats.get(this.activeBoatId) : null;
+        for (const ten of kr.tentacles) {
+          if (!ten.alive) {
+            ten.regrowTimer -= dt;
+            if (ten.regrowTimer <= 0) {
+              ten.alive = true;
+              ten.hp = ten.maxHp;
+              ten.role = rollTentacleRole();
+              ten.attackPhase = 'idle';
+              ten.attackTimer = 2.5 + Math.random() * 2;
+              ten.group.visible = true;
+              this.pushToast(`Odrosta nowa macka Krakena (${TENTACLE_ROLE_LABELS[ten.role]})!`, 'warn');
+            }
+            continue;
+          }
+
+          if (ten.hitFlash > 0) {
+            ten.hitFlash = Math.max(0, ten.hitFlash - dt);
+            ten.skinMat.emissive.set('#80fff0');
+            ten.skinMat.emissiveIntensity = ten.hitFlash * 5;
+          } else {
+            ten.skinMat.emissiveIntensity = 0;
+          }
+
+          // Orbit gently around Kraken head
+          const orbitAngle = ten.baseAngle + Math.sin(elapsed * 0.35 + ten.index) * 0.14;
+          const bx = Math.cos(orbitAngle) * 25;
+          const bz = Math.sin(orbitAngle) * 25;
+          ten.group.position.set(bx, -1.0, bz);
+          const worldBaseX = kr.x + bx;
+          const worldBaseZ = kr.z + bz;
+
+          // Decide tentacle attack toward nearby player / ship
+          ten.attackTimer -= dt;
+          if (ten.attackPhase === 'idle') {
+            for (let s = 0; s < ten.segments.length; s++) {
+              ten.segments[s].rotation.x = Math.sin(elapsed * 2.1 + ten.index * 0.9 + s * 0.55) * 0.19;
+              ten.segments[s].rotation.z = Math.cos(elapsed * 1.7 + ten.index * 1.2 + s * 0.5) * 0.16;
+            }
+            ten.group.rotation.y = Math.atan2(this.playerPos.x - worldBaseX, this.playerPos.z - worldBaseZ);
+            if (distK < 115 && ten.attackTimer <= 0) {
+              ten.attackPhase = 'windup';
+              ten.phaseProgress = 0;
+              ten.strikeSign = Math.random() < 0.5 ? -1 : 1;
+              ten.targetPos.set(
+                targetShip ? targetShip.data.x : this.playerPos.x,
+                targetShip ? 1.5 : this.playerPos.y + 1,
+                targetShip ? targetShip.data.z : this.playerPos.z
+              );
+            }
+          } else if (ten.attackPhase === 'windup') {
+            ten.phaseProgress += dt * 1.25;
+            const p = Math.min(1, ten.phaseProgress);
+            ten.group.rotation.y = Math.atan2(ten.targetPos.x - worldBaseX, ten.targetPos.z - worldBaseZ);
+            for (let s = 0; s < ten.segments.length; s++) {
+              if (ten.role === 'slap_lr') {
+                ten.segments[s].rotation.z = ten.strikeSign * -0.22 * p;
+                ten.segments[s].rotation.x = 0.08 * p;
+              } else if (ten.role === 'slam_tb') {
+                ten.segments[s].rotation.x = -0.14 * p; // Rear straight up tall!
+                ten.segments[s].rotation.z = 0;
+              } else {
+                // grabber arches back then lunges
+                ten.segments[s].rotation.x = -0.18 * p;
+              }
+            }
+            if (p >= 1) {
+              ten.attackPhase = 'strike';
+              ten.phaseProgress = 0;
+            }
+          } else if (ten.attackPhase === 'strike') {
+            ten.phaseProgress += dt * 3.1;
+            const p = Math.min(1, ten.phaseProgress);
+            for (let s = 0; s < ten.segments.length; s++) {
+              if (ten.role === 'slap_lr') {
+                // Left-to-right violent whip across the ship!
+                ten.segments[s].rotation.z = ten.strikeSign * THREE.MathUtils.lerp(-0.22, 0.28, p);
+                ten.segments[s].rotation.x = 0.22 * Math.sin(p * Math.PI);
+              } else if (ten.role === 'slam_tb') {
+                // Top-to-bottom crushing slam!
+                ten.segments[s].rotation.x = THREE.MathUtils.lerp(-0.14, 0.34, p);
+              } else {
+                // Grabber lunges straight at the vessel!
+                ten.segments[s].rotation.x = THREE.MathUtils.lerp(-0.18, 0.38, p);
+              }
+            }
+            if (p >= 1) {
+              ten.attackPhase = 'recover';
+              ten.phaseProgress = 0;
+              sound.playTentacleSlam();
+              this.cameraShakeTimer = Math.max(this.cameraShakeTimer, 0.28);
+              this.cameraShakeIntensity = Math.max(this.cameraShakeIntensity, 0.025);
+              this.spawnParticles(ten.tipWorldPos.clone(), '#c8f3ff', 14);
+              // Apply hit if player/ship near tip or target
+              const tipDist = this.playerPos.distanceTo(ten.tipWorldPos);
+              const tgtDist = Math.hypot(this.playerPos.x - ten.targetPos.x, this.playerPos.z - ten.targetPos.z);
+              if (tipDist < 14 || tgtDist < 11) {
+                const dmg = ten.role === 'slam_tb' ? 22 : ten.role === 'slap_lr' ? 16 : 14;
+                if (targetShip) {
+                  this.damageBoat(targetShip.data.id, dmg * 2, ten.tipWorldPos);
+                }
+                this.applyPlayerDamage(dmg, `Macka Krakena (${TENTACLE_ROLE_LABELS[ten.role]})`, {
+                  sourcePos: ten.tipWorldPos,
+                  knockback: ten.role === 'slap_lr' ? 12 : 7,
+                });
+              }
+            }
+          } else {
+            ten.phaseProgress += dt * 1.1;
+            const p = Math.min(1, ten.phaseProgress);
+            for (let s = 0; s < ten.segments.length; s++) {
+              ten.segments[s].rotation.x *= 1 - p * 0.2;
+              ten.segments[s].rotation.z *= 1 - p * 0.2;
+            }
+            if (p >= 1) {
+              ten.attackPhase = 'idle';
+              ten.attackTimer = 2.8 + Math.random() * 3.0;
+            }
+          }
+
+          ten.segments[3].getWorldPosition(ten.midWorldPos);
+          ten.segments[6].getWorldPosition(ten.tipWorldPos);
+        }
+      }
+    }
+
+    // ---- 2. SZKIELET MONSTRUM (2500 HP, 4 arms, 1 eye, steel armor, mace, shield + Skeleton King helper!) ----
+    if (this.monstrum && this.monstrum.alive && this.monstrum.dying) {
+      const m = this.monstrum;
+      m.deathTimer -= dt;
+      const p = 1 - Math.max(0, m.deathTimer / 2.4);
+      m.root.rotation.x = -p * 0.55;
+      m.bodyGroup.scale.setScalar(1 + Math.sin(p * Math.PI) * 0.25);
+      m.armorMat.emissive.set(Math.floor(elapsed * 20) % 2 === 0 ? '#ff3c20' : '#ffcf66');
+      m.armorMat.emissiveIntensity = 2.8;
+      if (m.deathBlastCount < 4 && p >= m.deathBlastCount * 0.24) {
+        m.deathBlastCount++;
+        sound.playGuardianSlam();
+        this.spawnDeathDebris(new THREE.Vector3(m.x, m.y + 6, m.z), '#ff5530', 10, 18);
+        this.spawnTitanShockwave(m.x, m.y, m.z, 26);
+      }
+      if (m.deathTimer <= 0) {
+        m.dying = false;
+        m.alive = false;
+        m.root.visible = false;
+        addItemToSlots(this.slots, 'iron', 18);
+        addItemToSlots(this.slots, 'gold', 12);
+        addItemToSlots(this.slots, 'bone', 20);
+        addItemToSlots(this.slots, 'ancient_coin', 15);
+        this.grantXp(1600);
+        this.spawnDeathDebris(new THREE.Vector3(m.x, m.y + 5, m.z), '#d8d0c0', 22, 22);
+        if (!m.heartDropped) {
+          m.heartDropped = true;
+          this.spawnTitanHeartDrop('monstrum', m.x, m.y + 2.6, m.z);
+        }
+        this.emitSnapshot();
+      }
+    } else if (this.monstrum && this.monstrum.alive) {
+      const m = this.monstrum;
+      const dx = this.playerPos.x - m.x;
+      const dz = this.playerPos.z - m.z;
+      const dist = Math.hypot(dx, dz);
+
+      if (m.hitFlash > 0) {
+        m.hitFlash = Math.max(0, m.hitFlash - dt);
+        m.armorMat.emissive.set('#ff5522');
+        m.armorMat.emissiveIntensity = m.hitFlash * 5;
+      } else {
+        m.armorMat.emissiveIntensity = 0;
+      }
+
+      if (dist < 170) {
+        // Spawn Król Szkieletów (Skeleton King) helper once & respawn after 40s if slain
+        const helperAlive = m.helperAliveId ? this.skeletons.has(m.helperAliveId) : false;
+        if (!helperAlive) {
+          m.helperRespawnTimer -= dt;
+          if (!m.helperSpawnedOnce || m.helperRespawnTimer <= 0) {
+            m.helperSpawnedOnce = true;
+            m.helperRespawnTimer = 42;
+            const hid = `sk_king_${this.skeletonSeq++}`;
+            const hx = m.x + 8;
+            const hz = m.z + 6;
+            const hy = this.getGroundHeight(hx, hz);
+            const king = createSkeletonVisual(hid, hx, hy, hz, { isArmored: true, skeletonType: 'giant' });
+            king.label = 'Król Szkieletów (Pomagier)';
+            king.maxHp = 380;
+            king.hp = 380;
+            king.group.scale.setScalar(1.22);
+            this.scene.add(king.group);
+            this.skeletons.set(hid, king);
+            m.helperAliveId = hid;
+            this.pushToast('Szkielet Monstrum przyzwał Króla Szkieletów do pomocy!', 'warn');
+          }
+        }
+
+        // Turn & stalk player
+        const targetRot = Math.atan2(dx, dz);
+        const diff = Math.atan2(Math.sin(targetRot - m.rotY), Math.cos(targetRot - m.rotY));
+        m.rotY += diff * Math.min(1, dt * 3.0);
+        m.root.rotation.y = m.rotY;
+
+        if (m.slamState === 'idle') {
+          m.attackTimer -= dt;
+          if (dist > 7.5 && dist < 110) {
+            const spd = 6.2;
+            const nx = m.x + Math.sin(m.rotY) * spd * dt;
+            const nz = m.z + Math.cos(m.rotY) * spd * dt;
+            const ny = this.getGroundHeight(nx, nz);
+            if (ny > WATER_LEVEL + 0.25) {
+              m.x = nx;
+              m.z = nz;
+              m.y = THREE.MathUtils.damp(m.y, ny, 8, dt);
+              m.root.position.set(m.x, m.y, m.z);
+            }
+            m.walkPhase += dt * 4.5;
+            m.legL.rotation.x = Math.sin(m.walkPhase) * 0.42;
+            m.legR.rotation.x = -Math.sin(m.walkPhase) * 0.42;
+            m.bodyGroup.position.y = 4.6 + Math.abs(Math.sin(m.walkPhase)) * 0.35;
+          }
+          m.armUR.rotation.x = -0.35 + Math.sin(elapsed * 2) * 0.15;
+          m.armUL.rotation.x = -0.22;
+          m.armLR.rotation.x = Math.sin(elapsed * 2.6) * 0.2;
+          m.armLL.rotation.x = -Math.sin(elapsed * 2.6) * 0.2;
+          (m.telegraphRing.material as THREE.MeshBasicMaterial).opacity = 0;
+
+          if (m.attackTimer <= 0 && dist < 38) {
+            m.slamState = 'windup';
+            m.slamProgress = 0;
+          }
+        } else if (m.slamState === 'windup') {
+          m.slamProgress += dt * 1.15;
+          const p = Math.min(1, m.slamProgress);
+          m.armUR.rotation.x = THREE.MathUtils.lerp(-0.35, -2.65, p);
+          m.armLR.rotation.x = THREE.MathUtils.lerp(0, -1.9, p);
+          m.armLL.rotation.x = THREE.MathUtils.lerp(0, -1.9, p);
+          (m.telegraphRing.material as THREE.MeshBasicMaterial).opacity = 0.25 + p * 0.42;
+          m.telegraphRing.scale.setScalar(0.55 + p * 0.45);
+          if (p >= 1) {
+            m.slamState = 'slam';
+            m.slamProgress = 0;
+          }
+        } else if (m.slamState === 'slam') {
+          m.slamProgress += dt * 5.0;
+          const p = Math.min(1, m.slamProgress);
+          m.armUR.rotation.x = THREE.MathUtils.lerp(-2.65, 0.55, p);
+          m.armLR.rotation.x = THREE.MathUtils.lerp(-1.9, 0.45, p);
+          m.armLL.rotation.x = THREE.MathUtils.lerp(-1.9, 0.45, p);
+          if (p >= 1) {
+            m.slamState = 'recover';
+            m.slamProgress = 0;
+            (m.telegraphRing.material as THREE.MeshBasicMaterial).opacity = 0;
+            sound.playGuardianSlam();
+            this.cameraShakeTimer = Math.max(this.cameraShakeTimer, 0.45);
+            this.cameraShakeIntensity = Math.max(this.cameraShakeIntensity, 0.036);
+            this.spawnTitanShockwave(m.x, m.y, m.z, 17.5);
+            this.spawnParticles(new THREE.Vector3(m.x, m.y + 0.5, m.z), '#ff4624', 28);
+
+            // AoE Slam Damage
+            if (dist < 17.5) {
+              this.applyPlayerDamage(26, 'Uderzenie Szkieleta Monstrum', {
+                sourcePos: new THREE.Vector3(m.x, m.y + 1, m.z),
+                knockback: 14,
+              });
+            }
+
+            // Deadly cursed ground trail (zabójczy ślad!)
+            for (let ti = 0; ti < 4; ti++) {
+              const ang = m.rotY + (Math.random() - 0.5) * 0.65;
+              const trDist = 4.5 + ti * 3.8;
+              const hx = m.x + Math.sin(ang) * trDist;
+              const hz = m.z + Math.cos(ang) * trDist;
+              this.spawnTitanHazard(hx, this.getGroundHeight(hx, hz), hz, 3.0, 9.0, 9, 'blood_trail');
+            }
+
+            // Radial 360° projectile burst (pociski wokół!)
+            for (let bi = 0; bi < 12; bi++) {
+              const a = (bi / 12) * Math.PI * 2;
+              this.spawnTitanProjectile(
+                new THREE.Vector3(m.x, m.y + 2.4, m.z),
+                new THREE.Vector3(Math.cos(a) * 22, 1.5, Math.sin(a) * 22),
+                'bone_orb',
+                14,
+                'Pocisk Behemota',
+                3.2
+              );
+            }
+          }
+        } else {
+          m.slamProgress += dt * 1.4;
+          if (m.slamProgress >= 1) {
+            m.slamState = 'idle';
+            m.attackTimer = 3.2 + Math.random() * 1.5;
+          }
+        }
+      }
+    }
+
+    // ---- 3. JAPOŃSKI SMOK (9000 HP, 7× slower 10-loop island patrol + fast transit, FAST & AGGRESSIVE in combat!) ----
+    if (this.dragon && this.dragon.alive && this.dragon.dying) {
+      const dr = this.dragon;
+      dr.deathTimer -= dt;
+      const p = 1 - Math.max(0, dr.deathTimer / 2.8);
+      dr.scaleMat.emissive.set(Math.floor(elapsed * 22) % 2 === 0 ? '#ff6a14' : '#fff0a6');
+      dr.scaleMat.emissiveIntensity = 3.2;
+      for (let i = 0; i < dr.segments.length; i++) {
+        dr.segments[i].position.y += dt * (8 + Math.sin(i * 0.6 + elapsed * 10) * 6);
+        dr.segments[i].rotation.z += dt * 4;
+      }
+      if (dr.deathBlastCount < 5 && p >= dr.deathBlastCount * 0.2) {
+        dr.deathBlastCount++;
+        sound.playMeteorImpact();
+        const seg = dr.segments[Math.min(dr.segments.length - 1, dr.deathBlastCount * 4)];
+        this.spawnDeathDebris(seg.position.clone(), '#ff881c', 12, 24);
+        this.spawnTitanShockwave(dr.headPos.x, Math.max(WATER_LEVEL + 1, this.getGroundHeight(dr.headPos.x, dr.headPos.z)), dr.headPos.z, 32);
+      }
+      if (dr.deathTimer <= 0) {
+        dr.dying = false;
+        dr.alive = false;
+        dr.root.visible = false;
+        addItemToSlots(this.slots, 'gold', 35);
+        addItemToSlots(this.slots, 'obsidian', 15);
+        addItemToSlots(this.slots, 'ancient_coin', 40);
+        addItemToSlots(this.slots, 'crystal_shard', 14);
+        addItemToSlots(this.slots, 'treasure_map', 3);
+        this.grantXp(4000);
+        this.spawnDeathDebris(dr.headPos.clone(), '#ffae2b', 28, 30);
+        if (!dr.heartDropped) {
+          dr.heartDropped = true;
+          const isl = DRAGON_ISLANDS[dr.islandIndex];
+          const hx = Math.abs(this.playerPos.x - isl.x) < 280 ? this.playerPos.x + 4 : isl.x;
+          const hz = Math.abs(this.playerPos.z - isl.z) < 280 ? this.playerPos.z + 4 : isl.z;
+          const hy = Math.max(WATER_LEVEL + 2.6, this.getGroundHeight(hx, hz) + 2.6);
+          this.spawnTitanHeartDrop('dragon', hx, hy, hz);
+        }
+        this.emitSnapshot();
+      }
+    } else if (this.dragon && this.dragon.alive) {
+      const dr = this.dragon;
+      const playerGroundY = this.getGroundHeight(this.playerPos.x, this.playerPos.z);
+      const playerOverDryWarmLand =
+        this.activeBoatId === null &&
+        playerGroundY > WATER_LEVEL + 0.6 &&
+        this.playerPos.y >= WATER_LEVEL + 0.1;
+
+      const nextHead = _v1.set(dr.headPos.x, dr.headPos.y, dr.headPos.z);
+
+      if (dr.aggro) {
+        dr.aggroTimer -= dt;
+        const dPlayer = dr.headPos.distanceTo(this.playerPos);
+        if (dr.aggroTimer <= 0 || dPlayer > 290 || !playerOverDryWarmLand) {
+          if (dr.aggroTimer <= 0 || dPlayer > 290) {
+            dr.aggro = false;
+            dr.breathActive = false;
+          }
+        }
+        // FAST & AGGRESSIVE combat orbit tightening around the player!
+        dr.aggroAngle += dt * 0.85;
+        const cx = this.playerPos.x + Math.cos(dr.aggroAngle) * 72;
+        const cz = this.playerPos.z + Math.sin(dr.aggroAngle) * 72;
+        const cy = Math.max(playerGroundY + 24, 30) + Math.sin(elapsed * 4.0) * 6;
+        nextHead.set(
+          THREE.MathUtils.damp(dr.headPos.x, cx, 3.2, dt),
+          THREE.MathUtils.damp(dr.headPos.y, cy, 3.2, dt),
+          THREE.MathUtils.damp(dr.headPos.z, cz, 3.2, dt)
+        );
+      } else if (dr.transitMode) {
+        // FAST TRANSIT across the ocean between the two warm islands!
+        dr.transitProgress += dt * 0.14;
+        const tp = Math.min(1, dr.transitProgress);
+        nextHead.lerpVectors(dr.transitStart, dr.transitEnd, tp);
+        nextHead.y = 48 + Math.sin(tp * Math.PI) * 38;
+        if (tp >= 1) {
+          dr.transitMode = false;
+          dr.loopsDone = 0;
+          dr.orbitAngle = Math.atan2(nextHead.z - DRAGON_ISLANDS[dr.islandIndex].z, nextHead.x - DRAGON_ISLANDS[dr.islandIndex].x);
+        }
+      } else {
+        // 7× SLOWER calm patrol: 10 loops around Island 1, then quick switch to Island 2 for 10 loops!
+        const isl = DRAGON_ISLANDS[dr.islandIndex];
+        const prevAngle = dr.orbitAngle;
+        dr.orbitAngle += dt * 0.021; // ~7× slower serene patrol!
+        if (Math.floor(dr.orbitAngle / (Math.PI * 2)) > Math.floor(prevAngle / (Math.PI * 2))) {
+          dr.loopsDone += 1;
+          if (dr.loopsDone >= 10) {
+            dr.transitMode = true;
+            dr.transitProgress = 0;
+            dr.transitStart.copy(dr.headPos);
+            dr.islandIndex = dr.islandIndex === 0 ? 1 : 0;
+            const nextIsl = DRAGON_ISLANDS[dr.islandIndex];
+            dr.transitEnd.set(nextIsl.x + nextIsl.orbitR, 40, nextIsl.z);
+          }
+        }
+        nextHead.set(
+          isl.x + Math.cos(dr.orbitAngle) * isl.orbitR,
+          38 + Math.sin(dr.orbitAngle * 2.0) * 6,
+          isl.z + Math.sin(dr.orbitAngle) * isl.orbitR
+        );
+      }
+
+      const sway = Math.sin(elapsed * (dr.aggro ? 5.2 : 1.5)) * (dr.aggro ? 2.5 : 1.6);
+      nextHead.x += sway * 0.25;
+      const headClone = nextHead.clone();
+      dr.history.unshift(headClone);
+      const maxHist = dr.segments.length * 6;
+      if (dr.history.length > maxHist) dr.history.length = maxHist;
+      dr.headPos.copy(headClone);
+
+      if (dr.hitFlash > 0) {
+        dr.hitFlash = Math.max(0, dr.hitFlash - dt);
+        dr.scaleMat.emissive.set('#ffcf5c');
+        dr.scaleMat.emissiveIntensity = dr.hitFlash * 4.5 + 0.35;
+      } else {
+        dr.scaleMat.emissive.set('#3a0604');
+        dr.scaleMat.emissiveIntensity = dr.aggro ? 0.72 : 0.38;
+      }
+
+      // Position & orient all 26 serpentine segments along history trail
+      for (let i = 0; i < dr.segments.length; i++) {
+        const hi = Math.min(dr.history.length - 1, i * (dr.aggro ? 2 : 5));
+        const cur = dr.history[hi];
+        const seg = dr.segments[i];
+        seg.position.copy(cur);
+        if (i === 0) {
+          if (dr.history.length > 1) {
+            const lookVec = _v2.copy(dr.history[0]).sub(dr.history[Math.min(dr.history.length - 1, 2)]).normalize();
+            seg.lookAt(_v3.copy(cur).add(lookVec));
+          }
+        } else {
+          const ahead = dr.history[Math.max(0, hi - (dr.aggro ? 2 : 4))];
+          seg.lookAt(ahead);
+        }
+      }
+
+      const distDr = dr.headPos.distanceTo(this.playerPos);
+      dr.breathCooldown -= dt;
+      dr.meteorCooldown -= dt;
+
+      if (dr.breathActive) {
+        dr.breathTimer -= dt;
+        dr.jawGroup.rotation.x = THREE.MathUtils.damp(dr.jawGroup.rotation.x, 0.55, 10, dt);
+        dr.breathCone.visible = true;
+        dr.breathCore.visible = true;
+        dr.breathCone.rotation.z += dt * 7;
+        if (playerOverDryWarmLand && distDr < 200) {
+          dr.segments[0].lookAt(this.playerPos.x, this.playerPos.y + 1, this.playerPos.z);
+          const beamDir = new THREE.Vector3(0, 0, 1).applyQuaternion(dr.segments[0].quaternion);
+          const toP = _v3.copy(this.playerPos).sub(dr.headPos);
+          const proj = toP.dot(beamDir);
+          if (proj > 0 && proj < 68) {
+            const perpSq = toP.lengthSq() - proj * proj;
+            if (perpSq < 11 * 11) {
+              this.burningTimer = Math.max(this.burningTimer, 3.2);
+              if (Math.random() < dt * 2.5) {
+                this.applyPlayerDamage(dr.aggro ? 20 : 14, 'Struga ognia Smoka (Oparzenie)', { sourcePos: dr.headPos });
+              }
+            }
+          }
+          if (Math.random() < dt * 4.5) {
+            const gx = this.playerPos.x + (Math.random() - 0.5) * 14;
+            const gz = this.playerPos.z + (Math.random() - 0.5) * 14;
+            const gy = this.getGroundHeight(gx, gz);
+            if (gy > WATER_LEVEL + 0.5) {
+              this.spawnTitanHazard(gx, gy, gz, 3.4, 10.0, 10, 'fire_patch');
+              for (const b of Array.from(this.builds.values())) {
+                if (b.data.isBlueprint) continue;
+                const bPos = b.group.position;
+                if (Math.hypot(bPos.x - gx, bPos.z - gz) < 8.5) {
+                  b.data.hp -= 140;
+                  if (b.data.hp <= 0) {
+                    this.spawnParticles(bPos.clone(), '#ff6614', 12);
+                    this.removeBuild(b.data.id, bPos.clone(), false);
+                  }
+                }
+              }
+            }
+          }
+        }
+        if (dr.breathTimer <= 0 || !playerOverDryWarmLand) {
+          dr.breathActive = false;
+          dr.breathCone.visible = false;
+          dr.breathCore.visible = false;
+          dr.breathCooldown = dr.aggro ? 2.6 + Math.random() * 1.2 : 5.5 + Math.random() * 2.5;
+        }
+      } else {
+        dr.jawGroup.rotation.x = THREE.MathUtils.damp(dr.jawGroup.rotation.x, 0.05, 8, dt);
+        dr.breathCone.visible = false;
+        dr.breathCore.visible = false;
+        if (dr.aggro && playerOverDryWarmLand && distDr < 175 && dr.breathCooldown <= 0) {
+          dr.breathActive = true;
+          dr.breathTimer = 3.6;
+          sound.playDragonRoar();
+        }
+      }
+
+      // Meteor Fire Rain (dense & fast when aggro!)
+      if (dr.aggro && playerOverDryWarmLand && distDr < 290 && dr.meteorCooldown <= 0) {
+        dr.meteorCooldown = 4.6 + Math.random() * 1.8;
+        sound.playDragonRoar();
+        for (let mi = 0; mi < 12; mi++) {
+          const tx = this.playerPos.x + (Math.random() - 0.5) * 44;
+          const tz = this.playerPos.z + (Math.random() - 0.5) * 44;
+          const startPos = new THREE.Vector3(tx + (Math.random() - 0.5) * 16, 95 + Math.random() * 25, tz + (Math.random() - 0.5) * 16);
+          const vel = new THREE.Vector3((tx - startPos.x) * 0.55, -42 - Math.random() * 14, (tz - startPos.z) * 0.55);
+          this.spawnTitanProjectile(startPos, vel, 'meteor', 24, 'Deszcz ognia Smoka (Oparzenie)', 4.5);
+        }
+        this.pushToast('Wściekły Ryūjin zsyła deszcz ognistych meteorów!', 'warn');
+      }
+    }
+
+    // ---- 3b. Animate Floating Sky Island, Heart Drops & Death Debris ----
+    if (this.floatingIsland) {
+      for (let i = 0; i < this.floatingIsland.crystals.length; i++) {
+        const cr = this.floatingIsland.crystals[i];
+        cr.rotation.y += dt * 1.2;
+        if (i < 6) {
+          cr.position.y = 4.5 + (i % 2) * 2.2 + Math.sin(elapsed * 2.2 + i) * 0.6;
+        }
+      }
+      (['kraken', 'monstrum', 'dragon'] as TitanId[]).forEach((id) => {
+        const hg = this.floatingIsland!.pedestalHearts[id];
+        if (hg.visible) hg.rotation.y += dt * 1.6;
+      });
+    }
+    for (let i = this.titanHeartDrops.length - 1; i >= 0; i--) {
+      const hd = this.titanHeartDrops[i];
+      hd.bobPhase += dt * 2.4;
+      hd.group.position.y = hd.y + Math.sin(hd.bobPhase) * 0.45;
+      hd.group.rotation.y += dt * 1.5;
+      const halo = hd.group.getObjectByName('heartHalo');
+      if (halo) halo.rotation.x += dt * 2.2;
+      // Auto-pickup when player sails/walks right up to the glowing heart!
+      if (Math.hypot(this.playerPos.x - hd.x, this.playerPos.z - hd.z) <= 5.2) {
+        this.collectTitanHeartDrop(i);
+      }
+    }
+    for (let i = this.deathDebris.length - 1; i >= 0; i--) {
+      const db = this.deathDebris[i];
+      db.life -= dt;
+      if (db.life <= 0) {
+        this.scene.remove(db.mesh);
+        db.mesh.geometry.dispose();
+        (db.mesh.material as THREE.Material).dispose();
+        this.deathDebris.splice(i, 1);
+        continue;
+      }
+      db.vel.y -= 24 * dt;
+      db.mesh.position.addScaledVector(db.vel, dt);
+      db.mesh.rotation.x += dt * 4;
+      db.mesh.rotation.z += dt * 3;
+      const sc = Math.max(0.05, db.life / db.maxLife);
+      db.mesh.scale.setScalar(sc);
+    }
+
+    // ---- 4. Update Titan Projectiles ----
+    for (let i = this.titanProjectiles.length - 1; i >= 0; i--) {
+      const p = this.titanProjectiles[i];
+      p.life -= dt;
+      if (p.life <= 0) {
+        this.scene.remove(p.mesh);
+        p.mesh.geometry.dispose();
+        (p.mesh.material as THREE.Material).dispose();
+        this.titanProjectiles.splice(i, 1);
+        continue;
+      }
+      if (p.kind === 'meteor') p.vel.y -= 10 * dt;
+      p.pos.addScaledVector(p.vel, dt);
+      p.mesh.position.copy(p.pos);
+
+      let hit = false;
+      if (this.playerPos.distanceTo(p.pos) <= p.radius + 1.2) {
+        hit = true;
+        this.applyPlayerDamage(p.damage, p.label, { sourcePos: p.pos });
+        if (p.kind === 'meteor') this.burningTimer = Math.max(this.burningTimer, 2.5);
+      }
+      const gy = this.getGroundHeight(p.pos.x, p.pos.z);
+      if (!hit && p.pos.y <= gy + 0.3) {
+        hit = true;
+        if (p.kind === 'meteor' && gy > WATER_LEVEL + 0.2) {
+          sound.playMeteorImpact();
+          this.spawnParticles(p.pos, '#ff6a14', 16);
+          this.spawnTitanHazard(p.pos.x, gy, p.pos.z, 3.8, 9.5, 10, 'fire_patch');
+          if (Math.hypot(this.playerPos.x - p.pos.x, this.playerPos.z - p.pos.z) < 6.5) {
+            this.applyPlayerDamage(Math.round(p.damage * 0.7), p.label, { sourcePos: p.pos });
+            this.burningTimer = Math.max(this.burningTimer, 2.5);
+          }
+        }
+      }
+      if (hit) {
+        this.scene.remove(p.mesh);
+        p.mesh.geometry.dispose();
+        (p.mesh.material as THREE.Material).dispose();
+        this.titanProjectiles.splice(i, 1);
+      }
+    }
+
+    // ---- 5. Update Titan Hazards (Deadly ground trails & Dragon fire patches) ----
+    for (let i = this.titanHazards.length - 1; i >= 0; i--) {
+      const h = this.titanHazards[i];
+      h.life -= dt;
+      if (h.life <= 0) {
+        this.scene.remove(h.mesh);
+        h.mesh.geometry.dispose();
+        (h.mesh.material as THREE.Material).dispose();
+        this.titanHazards.splice(i, 1);
+        continue;
+      }
+      const frac = h.life / h.maxLife;
+      (h.mesh.material as THREE.MeshBasicMaterial).opacity =
+        (h.kind === 'fire_patch' ? 0.65 : 0.58) * Math.min(1, frac * 1.4);
+      h.tickTimer -= dt;
+      if (h.tickTimer <= 0) {
+        h.tickTimer = 0.45;
+        if (Math.hypot(this.playerPos.x - h.x, this.playerPos.z - h.z) <= h.radius + 0.5 && Math.abs(this.playerPos.y - h.y) < 3.0) {
+          this.applyPlayerDamage(
+            Math.max(2, Math.round(h.damagePerSec * 0.45)),
+            h.kind === 'fire_patch' ? 'Ogień smoka (Oparzenie)' : 'Zabójczy ślad Behemota'
+          );
+          if (h.kind === 'fire_patch') this.burningTimer = Math.max(this.burningTimer, 1.8);
+        }
+      }
+    }
+
+    // ---- 6. Update Expanding Shockwaves ----
+    for (let i = this.titanShockwaves.length - 1; i >= 0; i--) {
+      const sw = this.titanShockwaves[i];
+      sw.life -= dt;
+      if (sw.life <= 0) {
+        this.scene.remove(sw.mesh);
+        sw.mesh.geometry.dispose();
+        (sw.mesh.material as THREE.Material).dispose();
+        this.titanShockwaves.splice(i, 1);
+        continue;
+      }
+      const prog = 1 - sw.life / sw.maxLife;
+      sw.mesh.scale.setScalar(1 + prog * (sw.maxRadius * 0.55));
+      (sw.mesh.material as THREE.MeshBasicMaterial).opacity = 0.85 * (1 - prog);
+    }
+  }
+
+  private buildActiveTitanAlert(
+    px: number,
+    pz: number,
+    fwdX: number,
+    fwdZ: number,
+    rightX: number,
+    rightZ: number
+  ): HudSnapshot['activeTitanAlert'] {
+    const candidates: {
+      id: 'kraken' | 'monstrum' | 'dragon';
+      name: string;
+      subtitle: string;
+      hp: number;
+      maxHp: number;
+      x: number;
+      z: number;
+      dist: number;
+      tentaclesAlive?: number;
+      helperActive?: boolean;
+    }[] = [];
+    if (this.kraken && this.kraken.alive) {
+      const dist = Math.hypot(this.kraken.x - px, this.kraken.z - pz);
+      if (dist < 260) {
+        candidates.push({
+          id: 'kraken',
+          name: 'Kraken Otchłani',
+          subtitle: 'Cel: zadaj obrażenia głowie!',
+          hp: Math.ceil(this.kraken.hp),
+          maxHp: this.kraken.maxHp,
+          x: this.kraken.x,
+          z: this.kraken.z,
+          dist,
+          tentaclesAlive: this.kraken.tentacles.filter((t) => t.alive).length,
+        });
+      }
+    }
+    if (this.monstrum && this.monstrum.alive) {
+      const dist = Math.hypot(this.monstrum.x - px, this.monstrum.z - pz);
+      if (dist < 200) {
+        candidates.push({
+          id: 'monstrum',
+          name: 'Szkielet Monstrum',
+          subtitle: '4 ręce · 1 oko · Pancerz ze stali',
+          hp: Math.ceil(this.monstrum.hp),
+          maxHp: this.monstrum.maxHp,
+          x: this.monstrum.x,
+          z: this.monstrum.z,
+          dist,
+          helperActive: Boolean(this.monstrum.helperAliveId && this.skeletons.has(this.monstrum.helperAliveId)),
+        });
+      }
+    }
+    if (this.dragon && this.dragon.alive) {
+      const dist = Math.hypot(this.dragon.headPos.x - px, this.dragon.headPos.z - pz);
+      if (dist < 320) {
+        const sub = this.dragon.aggro
+          ? 'AGRESYWNY! Szybkie okrążenia i ogień!'
+          : this.dragon.transitMode
+          ? 'Przelot między wyspami ciepłymi'
+          : `${DRAGON_ISLANDS[this.dragon.islandIndex].name} · Okrążenie ${this.dragon.loopsDone + 1}/10`;
+        candidates.push({
+          id: 'dragon',
+          name: 'Ryūjin — Japoński Smok',
+          subtitle: sub,
+          hp: Math.ceil(this.dragon.hp),
+          maxHp: this.dragon.maxHp,
+          x: this.dragon.headPos.x,
+          z: this.dragon.headPos.z,
+          dist,
+        });
+      }
+    }
+    if (candidates.length === 0) return null;
+    candidates.sort((a, b) => a.dist - b.dist);
+    const b = candidates[0];
+    const dx = b.x - px;
+    const dz = b.z - pz;
+    return {
+      id: b.id,
+      name: b.name,
+      subtitle: b.subtitle,
+      hp: b.hp,
+      maxHp: b.maxHp,
+      distance: Math.round(b.dist),
+      relativeAngle: Math.atan2(dx * rightX + dz * rightZ, dx * fwdX + dz * fwdZ),
+      tentaclesAlive: b.tentaclesAlive,
+      helperActive: b.helperActive,
+    };
+  }
+
+  private buildTitanMarkers(
+    px: number,
+    pz: number,
+    fwdX: number,
+    fwdZ: number,
+    rightX: number,
+    rightZ: number
+  ): HudSnapshot['titanMarkers'] {
+    const out: HudSnapshot['titanMarkers'] = [];
+    const push = (id: 'kraken' | 'monstrum' | 'dragon', name: string, x: number, z: number, hp: number, maxHp: number) => {
+      const dx = x - px;
+      const dz = z - pz;
+      out.push({
+        id,
+        name,
+        distance: Math.round(Math.hypot(dx, dz)),
+        relativeAngle: Math.atan2(dx * rightX + dz * rightZ, dx * fwdX + dz * fwdZ),
+        hpPct: Math.round((hp / Math.max(1, maxHp)) * 100),
+      });
+    };
+    if (this.kraken && this.kraken.alive) {
+      push('kraken', 'Kraken', this.kraken.x, this.kraken.z, this.kraken.hp, this.kraken.maxHp);
+    }
+    if (this.monstrum && this.monstrum.alive) {
+      push('monstrum', 'Behemot', this.monstrum.x, this.monstrum.z, this.monstrum.hp, this.monstrum.maxHp);
+    }
+    if (this.dragon && this.dragon.alive) {
+      push('dragon', 'Smok', this.dragon.headPos.x, this.dragon.headPos.z, this.dragon.hp, this.dragon.maxHp);
+    }
+    return out;
+  }
+
   private updateWorldEntities(dt: number, elapsed: number): void {
-    // Animate ocean & lake shader waves
+    // Animate ocean & lake shader waves with dynamic storm/Kraken swell
     this.waterUniforms.uTime.value = elapsed;
+    const krakenNear = Boolean(
+      this.kraken &&
+        this.kraken.alive &&
+        Math.hypot(this.kraken.x - this.playerPos.x, this.kraken.z - this.playerPos.z) < 220
+    );
+    const targetStorm = krakenNear ? 1.0 : this.weather === 'storm' ? 0.92 : this.weather === 'rain' ? 0.42 : 0.0;
+    this.waterUniforms.uStorm.value = THREE.MathUtils.damp(this.waterUniforms.uStorm.value, targetStorm, 1.2, dt);
 
     // Tree shake & regrowth
     for (const t of this.trees) {
@@ -16001,7 +18438,7 @@ export class BrzegEngine {
       }
 
       if (this.bobberGroup.visible) {
-        const waveY = getWaterSurfaceY(this.bobberPos.x, this.bobberPos.z, elapsed);
+        const waveY = getWaterSurfaceY(this.bobberPos.x, this.bobberPos.z, elapsed, 1 + this.waterUniforms.uStorm.value);
         const dip =
           this.fishingState === 'bite'
             ? -0.22 + Math.sin(elapsed * 26) * 0.08
@@ -16038,9 +18475,10 @@ export class BrzegEngine {
     // Idle boats gently bob on waves when moored
     for (const bv of this.boats.values()) {
       if (this.activeBoatId === bv.data.id) continue;
-      const waveY = getWaterSurfaceY(bv.data.x, bv.data.z, elapsed);
+      const stormM = 1 + this.waterUniforms.uStorm.value;
+      const waveY = getWaterSurfaceY(bv.data.x, bv.data.z, elapsed, stormM);
       bv.group.position.set(bv.data.x, waveY, bv.data.z);
-      bv.hullGroup.rotation.z = Math.sin(elapsed * 1.7 + bv.data.x) * 0.03;
+      bv.hullGroup.rotation.z = Math.sin(elapsed * 1.7 + bv.data.x) * (0.03 + this.waterUniforms.uStorm.value * 0.045);
       bv.deckBuildsGroup.rotation.z = bv.hullGroup.rotation.z;
     }
 
@@ -16055,6 +18493,7 @@ export class BrzegEngine {
     this.updateArrowsAndTraps(dt);
     this.updateCannonballs(dt);
     this.updatePirateShips(dt, elapsed);
+    this.updateTitans(dt, elapsed);
     this.updatePistolBullets(dt);
     this.updateCoopPings(dt, elapsed);
 
@@ -16334,6 +18773,8 @@ export class BrzegEngine {
       isBloodMoon: this.isBloodMoon,
       isBlocking: this.isBlocking,
       isSpyglassZoom: this.isSpyglassZoom,
+      isCrouching: this.isCrouching,
+      isSprinting: this.isDoubleShiftSprinting,
       arrowCount:
         countItem(this.slots, 'arrow') +
         countItem(this.slots, 'arrow_fire') +
@@ -16408,6 +18849,11 @@ export class BrzegEngine {
         };
       })(),
       pirateShipsDefeated: this.pirateShipsDefeated,
+      activeTitanAlert: this.buildActiveTitanAlert(px, pz, fwdX, fwdZ, rightX, rightZ),
+      titanMarkers: this.buildTitanMarkers(px, pz, fwdX, fwdZ, rightX, rightZ),
+      stormDistortion: this.stormDistortion,
+      burningIntensity: Math.min(1, this.burningTimer / 2.2),
+      altarHeartsPlaced: Array.from(this.altarHeartsPlaced),
       pointerLocked: this.pointerLocked,
       isMultiplayer: this.isMultiplayer,
       isConnectingRoom: this.isConnectingRoom,
@@ -16444,6 +18890,7 @@ export class BrzegEngine {
         unlocked: [...this.upgrades.unlocked],
       },
       xpForNextLevel: getXpRequiredForLevel(this.upgrades.level),
+      mechanics: { ...this.mechanics },
       discoveredIslands: Array.from(this.discoveredIslands),
     });
   }
@@ -16497,6 +18944,8 @@ export class BrzegEngine {
       this.updateSkyAndLights(dt);
       this.updateBuildGhost();
 
+      this.updateBlueprintConstruction(dt);
+
       this.raycastTimer += dt;
       if (this.raycastTimer >= 0.08) {
         this.raycastTimer = 0;
@@ -16547,6 +18996,37 @@ export class BrzegEngine {
 
     this.disconnectRoomSocket();
     this.clearDynamicWorld();
+    if (this.kraken) {
+      disposeTitanGroup(this.kraken.root);
+      this.scene.remove(this.kraken.root);
+      this.kraken = null;
+    }
+    if (this.monstrum) {
+      disposeTitanGroup(this.monstrum.root);
+      this.scene.remove(this.monstrum.root);
+      this.monstrum = null;
+    }
+    if (this.dragon) {
+      disposeTitanGroup(this.dragon.root);
+      this.scene.remove(this.dragon.root);
+      this.dragon = null;
+    }
+    if (this.floatingIsland) {
+      disposeTitanGroup(this.floatingIsland.root);
+      this.scene.remove(this.floatingIsland.root);
+      this.floatingIsland = null;
+    }
+    for (const hd of this.titanHeartDrops) {
+      disposeTitanGroup(hd.group);
+      this.scene.remove(hd.group);
+    }
+    this.titanHeartDrops = [];
+    for (const db of this.deathDebris) {
+      this.scene.remove(db.mesh);
+      db.mesh.geometry.dispose();
+      (db.mesh.material as THREE.Material).dispose();
+    }
+    this.deathDebris = [];
     for (const fl of this.flora) {
       disposePropGroup(fl.group);
       this.scene.remove(fl.group);

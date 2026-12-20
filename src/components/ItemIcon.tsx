@@ -1168,6 +1168,288 @@ export const ItemIcon: React.FC<ItemIconProps> = ({
             <path d="M12.5 21 H16 V26.8" fill="none" stroke="#dbe7f0" strokeWidth="1.1" opacity="0.8" />
           </g>
         );
+      case 'heart_kraken':
+        return (
+          <g>
+            <circle cx="16" cy="16" r="13" fill="#1dd9c4" opacity="0.22" />
+            <path d="M16 27 C8 21 5 15 5 10.8 C5 7.3 7.8 5 11 5 C13.2 5 15 6.2 16 7.8 C17 6.2 18.8 5 21 5 C24.2 5 27 7.3 27 10.8 C27 15 24 21 16 27 Z" fill="#199e95" stroke="#85fff1" strokeWidth="1.6" />
+            <path d="M11 10.5 Q12.5 8 15 11" fill="none" stroke="#c8fff8" strokeWidth="1.6" strokeLinecap="round" />
+            <circle cx="16" cy="15.5" r="2.6" fill="#8ffff2" />
+          </g>
+        );
+      case 'heart_monstrum':
+        return (
+          <g>
+            <circle cx="16" cy="16" r="13" fill="#ff3c2e" opacity="0.22" />
+            <path d="M16 27 C8 21 5 15 5 10.8 C5 7.3 7.8 5 11 5 C13.2 5 15 6.2 16 7.8 C17 6.2 18.8 5 21 5 C24.2 5 27 7.3 27 10.8 C27 15 24 21 16 27 Z" fill="#a81d18" stroke="#c9d4de" strokeWidth="1.8" />
+            <path d="M11 14 L21 14 M16 9 L16 22" stroke="#ff7a66" strokeWidth="1.4" opacity="0.9" />
+            <circle cx="16" cy="15" r="2.8" fill="#ff5436" />
+          </g>
+        );
+      case 'heart_dragon':
+        return (
+          <g>
+            <circle cx="16" cy="16" r="13" fill="#ffaa1c" opacity="0.28" />
+            <path d="M16 27 C8 21 5 15 5 10.8 C5 7.3 7.8 5 11 5 C13.2 5 15 6.2 16 7.8 C17 6.2 18.8 5 21 5 C24.2 5 27 7.3 27 10.8 C27 15 24 21 16 27 Z" fill="#d95814" stroke="#ffe175" strokeWidth="1.8" />
+            <path d="M16 8 L18.5 14 L16 20 L13.5 14 Z" fill="#fff2a6" />
+            <circle cx="16" cy="14.5" r="2" fill="#ffffff" opacity="0.85" />
+          </g>
+        );
+      // --- 5 SHIELDS ---
+      case 'shield_wood':
+        return (
+          <g>
+            <path d="M16 4 L26 8 V16 C26 22.2 21.5 26.8 16 29 C10.5 26.8 6 22.2 6 16 V8 Z" fill="#8b5a2b" stroke="#3c240f" strokeWidth="1.8" />
+            <path d="M12 6.8 V26.8 M16 5.2 V28.2 M20 6.8 V26.8" stroke="#5b3717" strokeWidth="1.2" opacity="0.7" />
+            <circle cx="16" cy="15.5" r="3.4" fill="#b4bec7" stroke="#3a4249" strokeWidth="1.3" />
+          </g>
+        );
+      case 'shield_iron':
+        return (
+          <g>
+            <path d="M16 3.5 L26.5 7.8 V16.2 C26.5 22.6 21.8 27.2 16 29.5 C10.2 27.2 5.5 22.6 5.5 16.2 V7.8 Z" fill="#8e9ba6" stroke="#2f3840" strokeWidth="1.8" />
+            <path d="M16 6 L24 9.3 V16 C24 21 20.5 24.8 16 26.8 C11.5 24.8 8 21 8 16 V9.3 Z" fill="#b8c4ce" stroke="#52606b" strokeWidth="1.1" />
+            <path d="M16 7 V25.5 M9 14.5 H23" stroke="#5f6d79" strokeWidth="2" />
+            <circle cx="16" cy="14.5" r="2.2" fill="#e6eef4" />
+          </g>
+        );
+      case 'shield_spiked':
+        return (
+          <g>
+            <path d="M16 2 L17.6 5.5 L14.4 5.5 Z M27 8.5 L29.5 6.8 L27.5 11 Z M28 18 L30.5 19.2 L26.8 21 Z M16 30 L17.6 26.5 L14.4 26.5 Z M4 18 L1.5 19.2 L5.2 21 Z M5 8.5 L2.5 6.8 L4.5 11 Z" fill="#d3dbe0" stroke="#2c3339" strokeWidth="0.9" />
+            <path d="M16 5 L25.5 8.8 V16 C25.5 21.8 21.2 25.8 16 28 C10.8 25.8 6.5 21.8 6.5 16 V8.8 Z" fill="#4f565e" stroke="#23272c" strokeWidth="1.6" />
+            <circle cx="16" cy="15.5" r="4.2" fill="#992b2b" stroke="#221212" strokeWidth="1.2" />
+            <path d="M16 12.2 L17.2 15.5 L16 18.8 L14.8 15.5 Z" fill="#e2eaef" />
+          </g>
+        );
+      case 'shield_aegis':
+        return (
+          <g>
+            <circle cx="16" cy="16" r="13.5" fill="#49d4f5" opacity="0.2" />
+            <path d="M16 3.5 L26.5 7.5 V16 C26.5 22.8 21.6 27.2 16 29.5 C10.4 27.2 5.5 22.8 5.5 16 V7.5 Z" fill="#1e6f8f" stroke="#d8b45c" strokeWidth="2" />
+            <path d="M16 7.5 L22.2 15.5 L16 24.5 L9.8 15.5 Z" fill="#63eaff" stroke="#e8fbff" strokeWidth="1.2" />
+            <path d="M16 10.5 L19 15.5 L16 20.5 L13 15.5 Z" fill="#e9fcff" />
+          </g>
+        );
+      case 'shield_dragon':
+        return (
+          <g>
+            <circle cx="16" cy="16" r="13.5" fill="#ff661a" opacity="0.22" />
+            <path d="M16 3.5 L26.5 7.5 V16 C26.5 22.8 21.6 27.2 16 29.5 C10.4 27.2 5.5 22.8 5.5 16 V7.5 Z" fill="#7a1b12" stroke="#f0b63e" strokeWidth="2" />
+            <path d="M10 12 Q13 15 16 12 Q19 15 22 12 M10.5 17 Q13.5 20 16 17 Q18.5 20 21.5 17" fill="none" stroke="#cf3a1c" strokeWidth="1.6" />
+            <path d="M16 9 L19.5 15.5 L16 23 L12.5 15.5 Z" fill="#ff9f1c" stroke="#fff1a6" strokeWidth="1.1" />
+          </g>
+        );
+      // --- 5 BOWS & CROSSBOWS ---
+      case 'bow_recurve':
+        return (
+          <g>
+            <path d="M10 4 C19 6 24 11 23.5 16 C24 21 19 26 10 28" fill="none" stroke="#8b5224" strokeWidth="2.8" strokeLinecap="round" />
+            <path d="M10 4 C12 2.5 14 4.5 14 5.5 M10 28 C12 29.5 14 27.5 14 26.5" fill="none" stroke="#e4d6b5" strokeWidth="2" strokeLinecap="round" />
+            <line x1="10.5" y1="4.8" x2="10.5" y2="27.2" stroke="#e8e4da" strokeWidth="1.1" />
+            <line x1="6" y1="16" x2="27" y2="16" stroke="#b38756" strokeWidth="1.6" />
+            <polygon points="29,16 24.5,13.5 24.5,18.5" fill="#d0dae0" stroke="#2c353d" strokeWidth="0.9" />
+          </g>
+        );
+      case 'bow_long':
+        return (
+          <g>
+            <path d="M11 2.8 Q26 16 11 29.2" fill="none" stroke="#6f431e" strokeWidth="2.8" strokeLinecap="round" />
+            <path d="M11 2.8 Q22 16 11 29.2" fill="none" stroke="#a66c38" strokeWidth="1" opacity="0.6" />
+            <line x1="11.2" y1="3.4" x2="11.2" y2="28.6" stroke="#f0ece3" strokeWidth="1" />
+            <line x1="5" y1="16" x2="28" y2="16" stroke="#d9c6a0" strokeWidth="1.6" />
+            <polygon points="30,16 25.5,13.8 25.5,18.2" fill="#e0e7ec" stroke="#2b333a" strokeWidth="0.8" />
+          </g>
+        );
+      case 'bow_obsidian':
+        return (
+          <g>
+            <circle cx="17" cy="16" r="12" fill="#9b4dff" opacity="0.2" />
+            <path d="M10 3.5 L19 9 L23.5 16 L19 23 L10 28.5" fill="none" stroke="#271c36" strokeWidth="3.6" strokeLinejoin="round" strokeLinecap="round" />
+            <path d="M11 4.5 L19 9.5 L22.5 16 L19 22.5 L11 27.5" fill="none" stroke="#b366ff" strokeWidth="1.2" strokeLinejoin="round" />
+            <line x1="10.5" y1="4" x2="10.5" y2="28" stroke="#d5a6ff" strokeWidth="1" />
+            <line x1="5" y1="16" x2="27" y2="16" stroke="#c39eff" strokeWidth="1.6" />
+            <polygon points="29.5,16 24.5,13.5 24.5,18.5" fill="#d9b3ff" stroke="#2a1640" strokeWidth="0.9" />
+          </g>
+        );
+      case 'crossbow_heavy':
+        return (
+          <g>
+            <path d="M7 10 Q16 5 25 10" fill="none" stroke="#7d8a96" strokeWidth="3.2" strokeLinecap="round" />
+            <line x1="7.5" y1="10" x2="16" y2="18" stroke="#e4dfd4" strokeWidth="1.2" />
+            <line x1="24.5" y1="10" x2="16" y2="18" stroke="#e4dfd4" strokeWidth="1.2" />
+            <rect x="14" y="6.5" width="4" height="22" rx="1.2" fill="#6b4222" stroke="#2e1909" strokeWidth="1.3" />
+            <line x1="16" y1="3" x2="16" y2="17" stroke="#c9d3dc" strokeWidth="1.8" />
+            <polygon points="16,1.5 13.5,6.2 18.5,6.2" fill="#eef4f8" stroke="#2c353d" strokeWidth="0.8" />
+          </g>
+        );
+      case 'crossbow_repeat':
+        return (
+          <g>
+            <path d="M5.5 12 Q16 6.5 26.5 12" fill="none" stroke="#b58d3f" strokeWidth="2.8" strokeLinecap="round" />
+            <line x1="6" y1="12" x2="16" y2="18.5" stroke="#ece6da" strokeWidth="1.1" />
+            <line x1="26" y1="12" x2="16" y2="18.5" stroke="#ece6da" strokeWidth="1.1" />
+            <rect x="13.5" y="7" width="5" height="21" rx="1.2" fill="#593a20" stroke="#26170b" strokeWidth="1.2" />
+            <rect x="12.2" y="10.5" width="7.6" height="8" rx="1" fill="#8998a5" stroke="#283138" strokeWidth="1.2" />
+            <path d="M13.5 12.8 H18.5 M13.5 15 H18.5" stroke="#ffd86e" strokeWidth="1.3" />
+            <polygon points="16,2.2 13.8,6.5 18.2,6.5" fill="#e6edf2" stroke="#2d363e" strokeWidth="0.8" />
+          </g>
+        );
+      // --- 5 PISTOLS ---
+      case 'pistol_dual':
+        return (
+          <g>
+            <g transform="rotate(-28 16 16)">
+              <rect x="8" y="10" width="15" height="3.8" rx="1" fill="#7c8791" stroke="#252b30" strokeWidth="1.2" />
+              <path d="M10 13.5 L6.5 21 L9.8 22.2 L13.5 13.8 Z" fill="#7a4c25" stroke="#301b0a" strokeWidth="1.1" />
+            </g>
+            <g transform="rotate(28 16 16) translate(32 0) scale(-1 1)">
+              <rect x="8" y="10" width="15" height="3.8" rx="1" fill="#a8b4be" stroke="#252b30" strokeWidth="1.2" />
+              <path d="M10 13.5 L6.5 21 L9.8 22.2 L13.5 13.8 Z" fill="#8d592c" stroke="#301b0a" strokeWidth="1.1" />
+            </g>
+          </g>
+        );
+      case 'pistol_blunderbuss':
+        return (
+          <g>
+            <path d="M12 13 L25 9.5 L28 7.5 L28.5 18 L24.5 16.5 L12 16 Z" fill="#9ea8b0" stroke="#272e34" strokeWidth="1.5" strokeLinejoin="round" />
+            <ellipse cx="27.2" cy="12.8" rx="1.6" ry="4.8" fill="#1e2226" stroke="#c89e47" strokeWidth="1.1" />
+            <path d="M12 13.5 L5.5 16.5 L4.5 23 L8.5 24 L11.5 18 L14 16 Z" fill="#7d4a22" stroke="#2f1a0a" strokeWidth="1.4" strokeLinejoin="round" />
+            <rect x="13" y="12.5" width="2.4" height="4.2" fill="#cfa446" />
+          </g>
+        );
+      case 'pistol_musket':
+        return (
+          <g transform="rotate(-35 16 16)">
+            <rect x="2" y="14.5" width="27" height="2.8" rx="0.8" fill="#8e9ba6" stroke="#242b31" strokeWidth="1.2" />
+            <rect x="5" y="16" width="14" height="2.5" rx="0.8" fill="#764720" stroke="#2e1909" strokeWidth="1.1" />
+            <path d="M5.5 16.5 L1.5 19.5 L2.5 22 L7.5 18.5 Z" fill="#5e3717" stroke="#261407" strokeWidth="1.1" />
+            <rect x="12" y="12.8" width="6" height="1.8" rx="0.6" fill="#d9b24c" stroke="#473610" strokeWidth="0.7" />
+          </g>
+        );
+      case 'pistol_flare':
+        return (
+          <g>
+            <circle cx="24" cy="11" r="6" fill="#ff7a1c" opacity="0.32" />
+            <rect x="10" y="9.5" width="14" height="6" rx="1.2" fill="#d9491a" stroke="#451506" strokeWidth="1.5" />
+            <path d="M11 15.5 L7.5 24 L11.5 25 L14.5 15.5 Z" fill="#2e343b" stroke="#14171a" strokeWidth="1.3" />
+            <circle cx="24.5" cy="12.5" r="2.6" fill="#ffdc5e" />
+          </g>
+        );
+      case 'pistol_hand_cannon':
+        return (
+          <g>
+            <path d="M10 11 L26.5 9 L27.5 19 L10 17 Z" fill="#464d54" stroke="#181b1f" strokeWidth="1.6" strokeLinejoin="round" />
+            <rect x="12.5" y="10.2" width="2.5" height="7.6" fill="#c99b3b" />
+            <rect x="22" y="9.4" width="2.5" height="9.2" fill="#c99b3b" />
+            <ellipse cx="26.8" cy="14" rx="1.8" ry="4.5" fill="#17191c" />
+            <path d="M10 15.5 L5.5 22.5 L9.5 24.5 L13.5 17.5 Z" fill="#6f411c" stroke="#2c1708" strokeWidth="1.3" />
+          </g>
+        );
+      // --- 5 WAR MACHINES ---
+      case 'wm_ballista':
+        return (
+          <g>
+            <path d="M4 11 Q16 4 28 11" fill="none" stroke="#6f4521" strokeWidth="3.2" strokeLinecap="round" />
+            <line x1="5" y1="11" x2="16" y2="19" stroke="#e4dfd4" strokeWidth="1.3" />
+            <line x1="27" y1="11" x2="16" y2="19" stroke="#e4dfd4" strokeWidth="1.3" />
+            <rect x="13" y="6" width="6" height="19" rx="1" fill="#8b5a2b" stroke="#311d0b" strokeWidth="1.4" />
+            <line x1="16" y1="2.5" x2="16" y2="21" stroke="#b6c2cc" strokeWidth="2.4" />
+            <polygon points="16,1 12.5,6.8 19.5,6.8" fill="#edf4f8" stroke="#262e36" strokeWidth="1" />
+            <circle cx="10" cy="24.5" r="3" fill="#4f3218" stroke="#211308" strokeWidth="1.2" />
+            <circle cx="22" cy="24.5" r="3" fill="#4f3218" stroke="#211308" strokeWidth="1.2" />
+          </g>
+        );
+      case 'wm_catapult':
+        return (
+          <g>
+            <rect x="6" y="19" width="20" height="4.5" rx="1" fill="#7c4b23" stroke="#2e1909" strokeWidth="1.4" />
+            <line x1="20" y1="20" x2="9" y2="9" stroke="#99612f" strokeWidth="3" strokeLinecap="round" />
+            <path d="M5.5 10 Q8 6 12.5 9.5 Q9 12.5 5.5 10 Z" fill="#5e3a1b" stroke="#291708" strokeWidth="1.1" />
+            <circle cx="9.2" cy="7.5" r="3.2" fill="#889096" stroke="#2d3236" strokeWidth="1.1" />
+            <circle cx="10" cy="24" r="3.4" fill="#4d3117" stroke="#1e1208" strokeWidth="1.3" />
+            <circle cx="22" cy="24" r="3.4" fill="#4d3117" stroke="#1e1208" strokeWidth="1.3" />
+          </g>
+        );
+      case 'wm_flamethrower':
+        return (
+          <g>
+            <circle cx="25.5" cy="12" r="5.5" fill="#ff6a00" opacity="0.32" />
+            <rect x="4" y="11.5" width="13" height="7" rx="2" fill="#b57a28" stroke="#3d270a" strokeWidth="1.4" />
+            <rect x="16.5" y="12.8" width="6.5" height="3.8" fill="#565f66" stroke="#202529" strokeWidth="1.2" />
+            <path d="M22.5 14.5 C24.5 9 29 9.5 29.5 13 C28 16 25.5 18.5 22.5 14.5 Z" fill="#ff5500" />
+            <path d="M23.5 14 C25 11.5 27.5 11.8 27.5 13.5 C26.5 15.2 24.8 15.8 23.5 14 Z" fill="#ffe15c" />
+            <rect x="8" y="18.5" width="4" height="6" rx="1" fill="#3a291a" />
+          </g>
+        );
+      case 'wm_mortar':
+        return (
+          <g>
+            <path d="M8 21 L22 7 L27 12 L13 26 Z" fill="#424a52" stroke="#16191c" strokeWidth="1.6" strokeLinejoin="round" />
+            <ellipse cx="24.5" cy="9.5" rx="3.4" ry="1.8" transform="rotate(45 24.5 9.5)" fill="#16181a" stroke="#9aa6b0" strokeWidth="1" />
+            <rect x="6" y="22.5" width="18" height="4.5" rx="1.2" fill="#70441f" stroke="#2c190a" strokeWidth="1.4" />
+            <circle cx="11" cy="25.5" r="2.5" fill="#9ea8b0" stroke="#242a2f" strokeWidth="1" />
+            <circle cx="24.5" cy="5.5" r="2.2" fill="#ffaa22" />
+          </g>
+        );
+      case 'wm_tesla':
+        return (
+          <g>
+            <circle cx="22" cy="11" r="8" fill="#42e3ff" opacity="0.24" />
+            <rect x="4" y="12" width="13" height="8" rx="1.5" fill="#525e68" stroke="#1f252b" strokeWidth="1.4" />
+            <rect x="17" y="10.5" width="4.5" height="11" fill="#b87333" stroke="#3b210b" strokeWidth="1.2" />
+            <path d="M17.5 13.5 H21 M17.5 16.5 H21 M17.5 19.5 H21" stroke="#ffd27d" strokeWidth="1.1" />
+            <circle cx="23.5" cy="11.5" r="2.8" fill="#9cf5ff" stroke="#1888a6" strokeWidth="1" />
+            <path d="M25.5 9 L29.5 6 L27.5 10.5 L30.5 12.5 L26 14" fill="none" stroke="#c8fbff" strokeWidth="1.6" strokeLinejoin="round" />
+          </g>
+        );
+      // --- 5 MELEE & SPECIAL ---
+      case 'weapon_halberd':
+        return (
+          <g transform="rotate(28 16 16)">
+            <rect x="14.6" y="2" width="2.8" height="28" rx="1" fill="#70441f" stroke="#2b1909" strokeWidth="1.2" />
+            <polygon points="16,0.5 13.2,8 18.8,8" fill="#dce4eb" stroke="#2c343b" strokeWidth="1.1" />
+            <path d="M16 7 H24 Q26 12 22.5 16 H16 Z" fill="#9ca9b4" stroke="#2e363e" strokeWidth="1.2" />
+            <path d="M15 9 L10.5 11.5 L15 13 Z" fill="#b8c4ce" stroke="#2c343b" strokeWidth="1" />
+          </g>
+        );
+      case 'weapon_warhammer':
+        return (
+          <g transform="rotate(-32 16 16)">
+            <rect x="14.4" y="6" width="3.2" height="24" rx="1" fill="#6b4220" stroke="#2b1809" strokeWidth="1.2" />
+            <rect x="6.5" y="4.5" width="19" height="8.5" rx="1.8" fill="#7f8d98" stroke="#262e35" strokeWidth="1.6" />
+            <rect x="9" y="5.8" width="14" height="2.4" fill="#c7d2db" opacity="0.7" />
+            <rect x="12.5" y="3.5" width="7" height="10.5" rx="1" fill="#b88c38" stroke="#3c2b0a" strokeWidth="1.1" />
+          </g>
+        );
+      case 'weapon_katana':
+        return (
+          <g transform="rotate(42 16 16)">
+            <path d="M15 20 Q16.8 11 18.5 2 Q16.2 1.8 14.5 20 Z" fill="#e6eff5" stroke="#303c45" strokeWidth="1.2" />
+            <rect x="11.5" y="19.5" width="9" height="2.4" rx="0.8" fill="#d9a636" stroke="#3d2c07" strokeWidth="1" />
+            <rect x="14.3" y="21.8" width="3.4" height="8" rx="0.9" fill="#8e1b1b" stroke="#2e0909" strokeWidth="1.2" />
+            <path d="M14.3 23.8 L17.7 25.2 M14.3 26.2 L17.7 27.6" stroke="#210909" strokeWidth="1" />
+          </g>
+        );
+      case 'weapon_scythe':
+        return (
+          <g>
+            <line x1="7" y1="28.5" x2="22" y2="5.5" stroke="#453023" strokeWidth="2.8" strokeLinecap="round" />
+            <path d="M21 6.5 C12 4.5 7 9.5 6.5 16.5 C10.5 12.2 15.5 10.5 21 10.5 Z" fill="#6f7a85" stroke="#1f252b" strokeWidth="1.5" strokeLinejoin="round" />
+            <path d="M20.5 7.5 C14.5 6.2 10 9 8.4 13.5" fill="none" stroke="#c89eff" strokeWidth="1.3" opacity="0.85" />
+          </g>
+        );
+      case 'weapon_trident':
+        return (
+          <g transform="rotate(30 16 16)">
+            <circle cx="16" cy="9" r="8" fill="#2ee6cf" opacity="0.22" />
+            <rect x="14.6" y="11" width="2.8" height="19" rx="1" fill="#d4a63a" stroke="#423009" strokeWidth="1.1" />
+            <path d="M9.5 13.5 H22.5 M10 13.5 V5 M16 13.5 V2 M22 13.5 V5" fill="none" stroke="#53f0dc" strokeWidth="2.3" strokeLinecap="round" />
+            <polygon points="16,0.5 13.8,4.8 18.2,4.8" fill="#c9fff8" stroke="#136b61" strokeWidth="0.8" />
+            <polygon points="10,3 8.2,6.5 11.8,6.5" fill="#c9fff8" stroke="#136b61" strokeWidth="0.7" />
+            <polygon points="22,3 20.2,6.5 23.8,6.5" fill="#c9fff8" stroke="#136b61" strokeWidth="0.7" />
+          </g>
+        );
       default:
         return <circle cx="16" cy="16" r="8" fill="#999" />;
     }

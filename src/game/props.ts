@@ -14,6 +14,7 @@ import type {
   LivestockData,
   PlaceableBuildId,
   PvpTeam,
+  SkeletonType,
   StationData,
   SurvivalPropData,
 } from './types';
@@ -102,16 +103,55 @@ export function getBoatDeckMetrics(tier: BoatTier): {
   const { sx, sy, sz } = getBoatHullScale(tier);
   return {
     halfWidth: 0.78 * sx,
-    minZ: -1.42 * sz,
-    maxZ: 1.42 * sz,
-    deckY: 0.13 * sy,
-    sternDeckMinZ: tier === 3 ? 0.58 * sz : 999,
-    sternDeckY: tier === 3 ? 0.7 * sy : 0.13 * sy,
+    minZ: -1.3 * sz,
+    maxZ: 1.46 * sz,
+    deckY: 0.14 * sy,
+    sternDeckMinZ: tier === 3 ? 0.56 * sz : 999,
+    sternDeckY: tier === 3 ? 0.72 * sy : 0.14 * sy,
   };
 }
 
+export function getBoatCombatBounds(tier: BoatTier): {
+  halfWidth: number;
+  halfLength: number;
+  minY: number;
+  maxY: number;
+} {
+  const { sx, sy, sz } = getBoatHullScale(tier);
+  return {
+    halfWidth: 0.88 * sx,
+    halfLength: 1.54 * sz,
+    minY: -0.6,
+    maxY: 1.45 * sy + (tier === 3 ? 5.2 : tier === 2 ? 3.4 : 2.1),
+  };
+}
+
+export const SKELETON_TYPE_LABELS: Record<SkeletonType, string> = {
+  normal: 'Nocny szkielet',
+  armored: 'Opancerzony szkielet',
+  archer: 'Szkielet łucznik',
+  pirate: 'Szkielet pirat',
+  berserker: 'Szkielet berserker',
+  frost: 'Lodowy szkielet',
+  pyro: 'Ognisty szkielet',
+  giant: 'Olbrzymi Król Szkieletów',
+};
+
+export const SKELETON_TYPE_HP: Record<SkeletonType, number> = {
+  normal: 95,
+  armored: 135,
+  archer: 80,
+  pirate: 110,
+  berserker: 125,
+  frost: 115,
+  pyro: 120,
+  giant: 320,
+};
+
 export interface SkeletonVisual {
   id: string;
+  skeletonType: SkeletonType;
+  label: string;
   isArmored?: boolean;
   group: THREE.Group;
   bodyPivot: THREE.Group;
@@ -126,6 +166,7 @@ export interface SkeletonVisual {
   hp: number;
   maxHp: number;
   attackCooldown: number;
+  rangedCooldown: number;
   swingAnim: number;
   hitFlash: number;
   walkPhase: number;
@@ -2000,24 +2041,49 @@ export function createSkeletonVisual(
   x: number,
   y: number,
   z: number,
-  options?: { isArmored?: boolean }
+  options?: { isArmored?: boolean; skeletonType?: SkeletonType }
 ): SkeletonVisual {
-  const isArmored = Boolean(options?.isArmored);
+  const skeletonType: SkeletonType =
+    options?.skeletonType ?? (options?.isArmored ? 'armored' : 'normal');
+  const isArmored = skeletonType === 'armored' || skeletonType === 'giant';
+  const label = SKELETON_TYPE_LABELS[skeletonType];
+  const baseHp = SKELETON_TYPE_HP[skeletonType];
+
   const group = new THREE.Group();
   group.position.set(x, y, z);
 
   const bodyPivot = new THREE.Group();
-  if (isArmored) bodyPivot.scale.setScalar(1.07);
+  if (skeletonType === 'giant') bodyPivot.scale.setScalar(2.05);
+  else if (skeletonType === 'armored') bodyPivot.scale.setScalar(1.09);
+  else if (skeletonType === 'berserker') bodyPivot.scale.setScalar(1.06);
+  else if (skeletonType === 'archer') bodyPivot.scale.setScalar(0.96);
   group.add(bodyPivot);
 
+  const palette: Record<
+    SkeletonType,
+    { bone: string; aged: string; eye: string; eyeEm: string; eyeInt: number; iron: string; edge: string; cloth: string; trim: string }
+  > = {
+    normal: { bone: '#e3dccb', aged: '#aea48f', eye: '#ff6e3b', eyeEm: '#ff2d18', eyeInt: 2.8, iron: '#464d54', edge: '#737d87', cloth: '#2d2830', trim: '#9c7338' },
+    armored: { bone: '#cfc6b3', aged: '#8f8675', eye: '#ff3a70', eyeEm: '#c9184a', eyeInt: 3.2, iron: '#282f38', edge: '#808b96', cloth: '#262129', trim: '#b08642' },
+    archer: { bone: '#d9d3be', aged: '#989179', eye: '#4dff9a', eyeEm: '#12c465', eyeInt: 3.2, iron: '#3b4a3e', edge: '#6d8272', cloth: '#2c4d32', trim: '#826441' },
+    pirate: { bone: '#ddd2ba', aged: '#9e9075', eye: '#ffd452', eyeEm: '#d99316', eyeInt: 3.1, iron: '#2c292b', edge: '#7f8991', cloth: '#8f2222', trim: '#c99b3b' },
+    berserker: { bone: '#524440', aged: '#302523', eye: '#ff2e2e', eyeEm: '#d90429', eyeInt: 3.8, iron: '#2a1f1f', edge: '#b53a2b', cloth: '#6b1212', trim: '#a66d2e' },
+    frost: { bone: '#c7f1ff', aged: '#76b9d1', eye: '#70f8ff', eyeEm: '#00c8ff', eyeInt: 3.6, iron: '#386378', edge: '#a6efff', cloth: '#1f4d63', trim: '#9be7ff' },
+    pyro: { bone: '#38302e', aged: '#1f1918', eye: '#ff962e', eyeEm: '#ff4500', eyeInt: 4.0, iron: '#2e221e', edge: '#ff6f24', cloth: '#5c2110', trim: '#e07a24' },
+    giant: { bone: '#dfd7c8', aged: '#8a8275', eye: '#c478ff', eyeEm: '#7e22ce', eyeInt: 4.2, iron: '#242430', edge: '#9da7b5', cloth: '#3c1e4a', trim: '#f2c14e' },
+  };
+  const pal = palette[skeletonType];
+
   const boneMat = new THREE.MeshStandardMaterial({
-    color: isArmored ? '#cfc6b3' : '#e3dccb',
-    roughness: 0.72,
-    metalness: 0.04,
+    color: pal.bone,
+    roughness: skeletonType === 'frost' ? 0.35 : 0.72,
+    metalness: skeletonType === 'frost' ? 0.25 : 0.04,
     flatShading: true,
+    emissive: skeletonType === 'frost' ? new THREE.Color('#134e6f') : skeletonType === 'pyro' ? new THREE.Color('#3d1200') : new THREE.Color('#000000'),
+    emissiveIntensity: skeletonType === 'frost' ? 0.35 : skeletonType === 'pyro' ? 0.45 : 0,
   });
   const agedBoneMat = new THREE.MeshStandardMaterial({
-    color: isArmored ? '#8f8675' : '#aea48f',
+    color: pal.aged,
     roughness: 0.82,
     metalness: 0.04,
     flatShading: true,
@@ -2028,35 +2094,44 @@ export function createSkeletonVisual(
     metalness: 0.05,
   });
   const eyeMat = new THREE.MeshStandardMaterial({
-    color: isArmored ? '#ff3a70' : '#ff6e3b',
-    emissive: new THREE.Color(isArmored ? '#c9184a' : '#ff2d18'),
-    emissiveIntensity: isArmored ? 3.2 : 2.8,
+    color: pal.eye,
+    emissive: new THREE.Color(pal.eyeEm),
+    emissiveIntensity: pal.eyeInt,
     roughness: 0.15,
   });
   const rustIronMat = new THREE.MeshStandardMaterial({
-    color: isArmored ? '#2e343d' : '#464d54',
+    color: pal.iron,
     roughness: isArmored ? 0.36 : 0.48,
-    metalness: isArmored ? 0.86 : 0.76,
+    metalness: isArmored ? 0.86 : 0.72,
     flatShading: true,
   });
   const darkEdgeMat = new THREE.MeshStandardMaterial({
-    color: '#737d87',
-    roughness: 0.3,
-    metalness: 0.88,
+    color: pal.edge,
+    roughness: skeletonType === 'frost' ? 0.18 : 0.3,
+    metalness: skeletonType === 'pyro' ? 0.5 : 0.85,
+    emissive:
+      skeletonType === 'pyro'
+        ? new THREE.Color('#ff4800')
+        : skeletonType === 'frost'
+        ? new THREE.Color('#22b8cf')
+        : skeletonType === 'berserker'
+        ? new THREE.Color('#991111')
+        : new THREE.Color('#000000'),
+    emissiveIntensity: skeletonType === 'pyro' ? 1.8 : skeletonType === 'frost' ? 0.8 : skeletonType === 'berserker' ? 0.7 : 0,
   });
   const bronzeMat = new THREE.MeshStandardMaterial({
-    color: '#9c7338',
-    roughness: 0.36,
-    metalness: 0.78,
+    color: pal.trim,
+    roughness: 0.34,
+    metalness: 0.8,
   });
   const clothMat = new THREE.MeshStandardMaterial({
-    color: '#2d2830',
-    roughness: 0.94,
+    color: pal.cloth,
+    roughness: 0.92,
     metalness: 0.02,
     flatShading: true,
   });
   const shieldWoodMat = new THREE.MeshStandardMaterial({
-    color: '#5c3c22',
+    color: skeletonType === 'frost' ? '#2c6c85' : skeletonType === 'pyro' ? '#4a2315' : '#5c3c22',
     roughness: 0.86,
     metalness: 0.04,
   });
@@ -2156,10 +2231,24 @@ export function createSkeletonVisual(
   bodyPivot.add(clavicle);
 
   if (isArmored) {
-    const chestPlate = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.46, 0.34), rustIronMat);
+    const chestPlate = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.48, 0.36), rustIronMat);
     chestPlate.position.set(0, 1.32, 0.02);
     tag(chestPlate);
     bodyPivot.add(chestPlate);
+  } else if (skeletonType === 'archer' || skeletonType === 'pirate') {
+    // Cloak / coat back drape
+    const cape = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.92, 0.05), clothMat);
+    cape.position.set(0, 1.08, -0.17);
+    cape.rotation.x = 0.08;
+    tag(cape);
+    bodyPivot.add(cape);
+  } else if (skeletonType === 'berserker') {
+    // War-paint rib sash
+    const sash = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.14, 0.3), clothMat);
+    sash.position.set(0, 1.3, 0.02);
+    sash.rotation.z = 0.48;
+    tag(sash);
+    bodyPivot.add(sash);
   }
 
   for (const sx of [-1, 1]) {
@@ -2261,36 +2350,95 @@ export function createSkeletonVisual(
     jawPivot.add(lTooth);
   }
 
-  // Weathered Crypt Iron Helmet with Bronze Band & Curved Horns
-  const helmDome = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.21, 0.16, 8), rustIronMat);
-  helmDome.position.set(0, 0.36, -0.01);
-  tag(helmDome);
-  headPivot.add(helmDome);
+  // Archetype-specific headgear!
+  if (skeletonType === 'pirate') {
+    const bandana = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.21, 0.1, 8), clothMat);
+    bandana.position.set(0, 0.32, 0);
+    tag(bandana);
+    headPivot.add(bandana);
 
-  const helmBand = new THREE.Mesh(new THREE.CylinderGeometry(0.205, 0.205, 0.045, 8), bronzeMat);
-  helmBand.position.set(0, 0.3, -0.01);
-  tag(helmBand);
-  headPivot.add(helmBand);
+    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.36, 0.05, 3), rustIronMat);
+    brim.position.set(0, 0.4, 0);
+    brim.rotation.y = Math.PI / 6;
+    tag(brim);
+    headPivot.add(brim);
 
-  const noseGuard = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.14, 0.04), rustIronMat);
-  noseGuard.position.set(0, 0.25, 0.195);
-  tag(noseGuard);
-  headPivot.add(noseGuard);
+    const crownHat = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.21, 0.16, 6), rustIronMat);
+    crownHat.position.set(0, 0.47, 0);
+    tag(crownHat);
+    headPivot.add(crownHat);
 
-  for (const sx of [-1, 1]) {
-    const hornBase = new THREE.Mesh(new THREE.ConeGeometry(0.046, 0.18, 6), agedBoneMat);
-    hornBase.position.set(sx * 0.22, 0.38, -0.01);
-    hornBase.rotation.z = sx * -0.95;
-    hornBase.rotation.x = 0.25;
-    tag(hornBase);
-    headPivot.add(hornBase);
+    const hatBadge = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.04), bronzeMat);
+    hatBadge.position.set(0, 0.45, 0.2);
+    tag(hatBadge);
+    headPivot.add(hatBadge);
+  } else if (skeletonType === 'archer') {
+    const hood = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.34, 6), clothMat);
+    hood.position.set(0, 0.42, -0.02);
+    hood.rotation.x = -0.22;
+    tag(hood);
+    headPivot.add(hood);
 
-    const hornTip = new THREE.Mesh(new THREE.ConeGeometry(0.028, 0.14, 5), boneMat);
-    hornTip.position.set(sx * 0.31, 0.48, 0.03);
-    hornTip.rotation.z = sx * -0.35;
-    hornTip.rotation.x = 0.35;
-    tag(hornTip);
-    headPivot.add(hornTip);
+    const hoodBand = new THREE.Mesh(new THREE.CylinderGeometry(0.215, 0.225, 0.11, 6), clothMat);
+    hoodBand.position.set(0, 0.29, -0.03);
+    tag(hoodBand);
+    headPivot.add(hoodBand);
+  } else if (skeletonType === 'giant') {
+    const crownBand = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.21, 0.12, 8), bronzeMat);
+    crownBand.position.set(0, 0.4, 0);
+    tag(crownBand);
+    headPivot.add(crownBand);
+    for (let p = 0; p < 5; p++) {
+      const ang = (Math.PI * 2 * p) / 5;
+      const spike = new THREE.Mesh(new THREE.ConeGeometry(0.048, 0.2, 4), bronzeMat);
+      spike.position.set(Math.cos(ang) * 0.18, 0.54, Math.sin(ang) * 0.18);
+      tag(spike);
+      headPivot.add(spike);
+    }
+  } else if (skeletonType === 'frost' || skeletonType === 'pyro') {
+    // Glowing elemental crystal / ember crown
+    for (let p = 0; p < 6; p++) {
+      const ang = (Math.PI * 2 * p) / 6;
+      const shard = new THREE.Mesh(new THREE.ConeGeometry(0.042, 0.2 + (p % 2) * 0.08, 4), darkEdgeMat);
+      shard.position.set(Math.cos(ang) * 0.17, 0.44, Math.sin(ang) * 0.17);
+      shard.rotation.z = Math.cos(ang) * -0.28;
+      shard.rotation.x = Math.sin(ang) * 0.28;
+      tag(shard);
+      headPivot.add(shard);
+    }
+  } else {
+    // Weathered Crypt Iron Helmet with Bronze Band & Curved Horns (normal / armored / berserker)
+    const helmDome = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.21, 0.16, 8), rustIronMat);
+    helmDome.position.set(0, 0.36, -0.01);
+    tag(helmDome);
+    headPivot.add(helmDome);
+
+    const helmBand = new THREE.Mesh(new THREE.CylinderGeometry(0.205, 0.205, 0.045, 8), bronzeMat);
+    helmBand.position.set(0, 0.3, -0.01);
+    tag(helmBand);
+    headPivot.add(helmBand);
+
+    const noseGuard = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.14, 0.04), rustIronMat);
+    noseGuard.position.set(0, 0.25, 0.195);
+    tag(noseGuard);
+    headPivot.add(noseGuard);
+
+    for (const sx of [-1, 1]) {
+      const hornScale = skeletonType === 'berserker' ? 1.45 : 1.0;
+      const hornBase = new THREE.Mesh(new THREE.ConeGeometry(0.046 * hornScale, 0.18 * hornScale, 6), agedBoneMat);
+      hornBase.position.set(sx * 0.22, 0.38, -0.01);
+      hornBase.rotation.z = sx * -0.95;
+      hornBase.rotation.x = 0.25;
+      tag(hornBase);
+      headPivot.add(hornBase);
+
+      const hornTip = new THREE.Mesh(new THREE.ConeGeometry(0.028 * hornScale, 0.14 * hornScale, 5), boneMat);
+      hornTip.position.set(sx * (0.31 + (hornScale - 1) * 0.08), 0.48, 0.03);
+      hornTip.rotation.z = sx * -0.35;
+      hornTip.rotation.x = 0.35;
+      tag(hornTip);
+      headPivot.add(hornTip);
+    }
   }
 
   // Articulated Legs with knee caps & iron greaves
@@ -2364,71 +2512,143 @@ export function createSkeletonVisual(
     armPivot.add(hand);
 
     if (armRole === 'sword') {
-      const pommel = new THREE.Mesh(new THREE.OctahedronGeometry(0.042, 0), bronzeMat);
-      pommel.position.set(0, -0.57, 0.16);
-      tag(pommel);
-      armPivot.add(pommel);
+      if (skeletonType === 'pirate') {
+        // Flintlock pirate pistol in right hand
+        const stock = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.09, 0.28), shieldWoodMat);
+        stock.position.set(0, -0.57, 0.34);
+        tag(stock);
+        armPivot.add(stock);
 
-      const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.024, 0.14, 6), clothMat);
-      grip.rotation.x = Math.PI / 2;
-      grip.position.set(0, -0.57, 0.23);
-      tag(grip);
-      armPivot.add(grip);
+        const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.032, 0.36, 7), darkEdgeMat);
+        barrel.rotation.x = Math.PI / 2;
+        barrel.position.set(0, -0.52, 0.48);
+        tag(barrel);
+        armPivot.add(barrel);
 
-      const guard = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.045, 0.055), bronzeMat);
-      guard.position.set(0, -0.57, 0.3);
-      tag(guard);
-      armPivot.add(guard);
+        const brassRing = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.04, 7), bronzeMat);
+        brassRing.rotation.x = Math.PI / 2;
+        brassRing.position.set(0, -0.52, 0.63);
+        tag(brassRing);
+        armPivot.add(brassRing);
+      } else if (skeletonType === 'berserker' || skeletonType === 'giant') {
+        // Heavy Battle Axe / Greataxe
+        const handleLen = skeletonType === 'giant' ? 1.15 : 0.78;
+        const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.028, handleLen, 6), shieldWoodMat);
+        shaft.rotation.x = Math.PI / 2;
+        shaft.position.set(0, -0.57, 0.48);
+        tag(shaft);
+        armPivot.add(shaft);
 
-      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.085, 0.62), darkEdgeMat);
-      blade.position.set(0, -0.57, 0.62);
-      tag(blade);
-      armPivot.add(blade);
+        const axeHead = new THREE.Mesh(
+          new THREE.BoxGeometry(0.045, skeletonType === 'giant' ? 0.42 : 0.28, 0.26),
+          darkEdgeMat
+        );
+        axeHead.position.set(0, -0.57, skeletonType === 'giant' ? 0.96 : 0.78);
+        tag(axeHead);
+        armPivot.add(axeHead);
+      } else {
+        const pommel = new THREE.Mesh(new THREE.OctahedronGeometry(0.042, 0), bronzeMat);
+        pommel.position.set(0, -0.57, 0.16);
+        tag(pommel);
+        armPivot.add(pommel);
 
-      const bladeSpine = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.032, 0.58), rustIronMat);
-      bladeSpine.position.set(0, -0.57, 0.61);
-      tag(bladeSpine);
-      armPivot.add(bladeSpine);
+        const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.024, 0.14, 6), clothMat);
+        grip.rotation.x = Math.PI / 2;
+        grip.position.set(0, -0.57, 0.23);
+        tag(grip);
+        armPivot.add(grip);
 
-      const guardCapL = new THREE.Mesh(new THREE.SphereGeometry(0.032, 5, 5), bronzeMat);
-      guardCapL.position.set(-0.12, -0.57, 0.3);
-      tag(guardCapL);
-      armPivot.add(guardCapL);
+        const guard = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.045, 0.055), bronzeMat);
+        guard.position.set(0, -0.57, 0.3);
+        tag(guard);
+        armPivot.add(guard);
 
-      const guardCapR = new THREE.Mesh(new THREE.SphereGeometry(0.032, 5, 5), bronzeMat);
-      guardCapR.position.set(0.12, -0.57, 0.3);
-      tag(guardCapR);
-      armPivot.add(guardCapR);
+        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.085, 0.62), darkEdgeMat);
+        blade.position.set(0, -0.57, 0.62);
+        tag(blade);
+        armPivot.add(blade);
 
-      const bladeTip = new THREE.Mesh(new THREE.ConeGeometry(0.048, 0.16, 4), darkEdgeMat);
-      bladeTip.rotation.x = Math.PI / 2;
-      bladeTip.rotation.z = Math.PI / 4;
-      bladeTip.scale.set(0.42, 1, 1);
-      bladeTip.position.set(0, -0.57, 1.0);
-      tag(bladeTip);
-      armPivot.add(bladeTip);
+        const bladeSpine = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.032, 0.58), rustIronMat);
+        bladeSpine.position.set(0, -0.57, 0.61);
+        tag(bladeSpine);
+        armPivot.add(bladeSpine);
+
+        const guardCapL = new THREE.Mesh(new THREE.SphereGeometry(0.032, 5, 5), bronzeMat);
+        guardCapL.position.set(-0.12, -0.57, 0.3);
+        tag(guardCapL);
+        armPivot.add(guardCapL);
+
+        const guardCapR = new THREE.Mesh(new THREE.SphereGeometry(0.032, 5, 5), bronzeMat);
+        guardCapR.position.set(0.12, -0.57, 0.3);
+        tag(guardCapR);
+        armPivot.add(guardCapR);
+
+        const bladeTip = new THREE.Mesh(new THREE.ConeGeometry(0.048, 0.16, 4), darkEdgeMat);
+        bladeTip.rotation.x = Math.PI / 2;
+        bladeTip.rotation.z = Math.PI / 4;
+        bladeTip.scale.set(0.42, 1, 1);
+        bladeTip.position.set(0, -0.57, 1.0);
+        tag(bladeTip);
+        armPivot.add(bladeTip);
+      }
     } else {
-      // Round wooden & iron-rimmed buckler shield strapped to left forearm
-      const shieldGroup = new THREE.Group();
-      shieldGroup.position.set(-0.08, -0.49, 0.19);
-      shieldGroup.rotation.y = -Math.PI / 2 + 0.35;
+      if (skeletonType === 'archer') {
+        // Curved wooden bow in left hand
+        const bowGroup = new THREE.Group();
+        bowGroup.position.set(-0.04, -0.54, 0.28);
+        const arc = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.028, 6, 12, Math.PI), shieldWoodMat);
+        arc.rotation.z = -Math.PI / 2;
+        tag(arc);
+        bowGroup.add(arc);
+        const stringMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.9, 4), boneMat);
+        stringMesh.position.set(0, 0, -0.02);
+        tag(stringMesh);
+        bowGroup.add(stringMesh);
+        armPivot.add(bowGroup);
+      } else if (skeletonType === 'berserker') {
+        // Second blazing battle axe in left hand!
+        const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.026, 0.72, 6), shieldWoodMat);
+        shaft.rotation.x = Math.PI / 2;
+        shaft.position.set(0, -0.57, 0.45);
+        tag(shaft);
+        armPivot.add(shaft);
+        const axeHead = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.26, 0.24), darkEdgeMat);
+        axeHead.position.set(0, -0.57, 0.74);
+        tag(axeHead);
+        armPivot.add(axeHead);
+      } else if (skeletonType === 'pirate') {
+        // Pirate cutlass in left hand
+        const cutlass = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.075, 0.56), darkEdgeMat);
+        cutlass.position.set(-0.04, -0.56, 0.5);
+        tag(cutlass);
+        armPivot.add(cutlass);
+        const guard = new THREE.Mesh(new THREE.SphereGeometry(0.055, 6, 5), bronzeMat);
+        guard.position.set(-0.04, -0.56, 0.24);
+        tag(guard);
+        armPivot.add(guard);
+      } else {
+        // Round wooden & iron-rimmed buckler shield strapped to left forearm
+        const shieldGroup = new THREE.Group();
+        shieldGroup.position.set(-0.08, -0.49, 0.19);
+        shieldGroup.rotation.y = -Math.PI / 2 + 0.35;
 
-      const shieldWood = new THREE.Mesh(new THREE.CylinderGeometry(0.29, 0.29, 0.045, 10), shieldWoodMat);
-      shieldWood.rotation.x = Math.PI / 2;
-      tag(shieldWood);
-      shieldGroup.add(shieldWood);
+        const shieldWood = new THREE.Mesh(new THREE.CylinderGeometry(0.29, 0.29, 0.045, 10), shieldWoodMat);
+        shieldWood.rotation.x = Math.PI / 2;
+        tag(shieldWood);
+        shieldGroup.add(shieldWood);
 
-      const shieldRim = new THREE.Mesh(new THREE.TorusGeometry(0.285, 0.03, 6, 12), rustIronMat);
-      tag(shieldRim);
-      shieldGroup.add(shieldRim);
+        const shieldRim = new THREE.Mesh(new THREE.TorusGeometry(0.285, 0.03, 6, 12), rustIronMat);
+        tag(shieldRim);
+        shieldGroup.add(shieldRim);
 
-      const shieldBoss = new THREE.Mesh(new THREE.SphereGeometry(0.085, 8, 6, 0, Math.PI * 2, 0, Math.PI / 2), darkEdgeMat);
-      shieldBoss.rotation.x = Math.PI / 2;
-      shieldBoss.position.z = 0.02;
-      tag(shieldBoss);
-      shieldGroup.add(shieldBoss);
+        const shieldBoss = new THREE.Mesh(new THREE.SphereGeometry(0.085, 8, 6, 0, Math.PI * 2, 0, Math.PI / 2), darkEdgeMat);
+        shieldBoss.rotation.x = Math.PI / 2;
+        shieldBoss.position.z = 0.02;
+        tag(shieldBoss);
+        shieldGroup.add(shieldBoss);
 
-      armPivot.add(shieldGroup);
+        armPivot.add(shieldGroup);
+      }
     }
 
     bodyPivot.add(armPivot);
@@ -2445,6 +2665,8 @@ export function createSkeletonVisual(
 
   return {
     id,
+    skeletonType,
+    label,
     isArmored,
     group,
     bodyPivot,
@@ -2456,9 +2678,10 @@ export function createSkeletonVisual(
     legRightPivot,
     boneMat,
     eyeMat,
-    hp: isArmored ? 128 : 95,
-    maxHp: isArmored ? 128 : 95,
+    hp: baseHp,
+    maxHp: baseHp,
     attackCooldown: 0.55,
+    rangedCooldown: 1.6 + Math.random() * 1.4,
     swingAnim: 0,
     hitFlash: 0,
     walkPhase: Math.random() * Math.PI * 2,

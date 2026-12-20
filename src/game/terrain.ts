@@ -158,16 +158,30 @@ export const ISLANDS: IslandDef[] = [
   },
 ];
 
-export function getWaterWaveOffset(x: number, z: number, elapsed: number): number {
-  return (
-    Math.sin(x * 0.17 + elapsed * 1.35) * 0.11 +
-    Math.cos(z * 0.21 - elapsed * 1.1) * 0.09 +
-    Math.sin((x + z) * 0.11 + elapsed * 0.75) * 0.06
-  );
+export function getWaterWaveOffset(
+  x: number,
+  z: number,
+  elapsed: number,
+  stormMult = 1
+): number {
+  const s = 1 + Math.max(0, stormMult - 1) * 0.9;
+  const w1 = Math.sin(x * 0.14 + z * 0.05 + elapsed * 1.45);
+  const w2 = Math.cos(z * 0.18 - x * 0.07 - elapsed * 1.18);
+  const w3 = Math.sin((x + z) * 0.095 + elapsed * 0.85);
+  const w4 = Math.sin((x * 0.27 - z * 0.22) + elapsed * 2.15);
+  // Sharper crests (positive peaks lifted slightly higher, troughs gentler)
+  const raw = w1 * 0.18 + w2 * 0.14 + w3 * 0.11 + w4 * 0.055;
+  const sharpened = raw + (raw > 0 ? raw * raw * 0.42 : 0);
+  return sharpened * s;
 }
 
-export function getWaterSurfaceY(x: number, z: number, elapsed: number): number {
-  return WATER_LEVEL + getWaterWaveOffset(x, z, elapsed);
+export function getWaterSurfaceY(
+  x: number,
+  z: number,
+  elapsed: number,
+  stormMult = 1
+): number {
+  return WATER_LEVEL + getWaterWaveOffset(x, z, elapsed, stormMult);
 }
 
 export interface ClimbableRockDef {

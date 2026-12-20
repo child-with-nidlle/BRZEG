@@ -1,6 +1,7 @@
 import type { ChatMessage, RemotePlayerState, RoomMode, RoomSummary } from './netProtocol';
 export type { RoomMode };
 
+import type { LiveMechanicsState } from './mechanics';
 export type ItemId =
   | 'grass'
   | 'pebble'
@@ -127,7 +128,35 @@ export type ItemId =
   | 'pistol_ammo'
   | 'treasure_map'
   | 'shovel_wood'
-  | 'shovel_iron';
+  | 'shovel_iron'
+  | 'heart_kraken'
+  | 'heart_monstrum'
+  | 'heart_dragon'
+  | 'shield_wood'
+  | 'shield_iron'
+  | 'shield_spiked'
+  | 'shield_aegis'
+  | 'shield_dragon'
+  | 'bow_recurve'
+  | 'bow_long'
+  | 'bow_obsidian'
+  | 'crossbow_heavy'
+  | 'crossbow_repeat'
+  | 'pistol_dual'
+  | 'pistol_blunderbuss'
+  | 'pistol_musket'
+  | 'pistol_flare'
+  | 'pistol_hand_cannon'
+  | 'wm_ballista'
+  | 'wm_catapult'
+  | 'wm_flamethrower'
+  | 'wm_mortar'
+  | 'wm_tesla'
+  | 'weapon_halberd'
+  | 'weapon_warhammer'
+  | 'weapon_katana'
+  | 'weapon_scythe'
+  | 'weapon_trident';
 
 export type StationType = 'workbench' | 'furnace' | 'anvil' | 'tailor' | 'boatyard';
 export type ChestTier = 'wood' | 'copper' | 'iron';
@@ -186,20 +215,29 @@ export interface BoatCannonSlot {
   side: BoatCannonSide;
 }
 
-export type UpgradeBranchId = 'survival' | 'gathering' | 'combat' | 'exploration';
-export type UpgradeId =
-  | 'vitality_1'
-  | 'insulation_2'
-  | 'medic_3'
-  | 'harvester_1'
-  | 'smelter_2'
-  | 'master_crafter_3'
-  | 'warrior_1'
-  | 'duelist_2'
-  | 'slayer_3'
-  | 'sailor_1'
-  | 'windrider_2'
-  | 'navigator_3';
+export type SkeletonType =
+  | 'normal'
+  | 'armored'
+  | 'archer'
+  | 'pirate'
+  | 'berserker'
+  | 'frost'
+  | 'pyro'
+  | 'giant';
+
+export type UpgradeBranchId =
+  | 'survival'
+  | 'gathering'
+  | 'combat'
+  | 'exploration'
+  | 'ranged'
+  | 'naval'
+  | 'farming'
+  | 'building'
+  | 'frostfire'
+  | 'fortune';
+
+export type UpgradeId = string;
 
 export interface UpgradeTreeState {
   xp: number;
@@ -288,6 +326,12 @@ export interface ItemDefinition {
   rockPower?: number;
   swordDamage?: number;
   bowDamage?: number;
+  bowSpeedMult?: number;
+  pistolDamage?: number;
+  blockMult?: number;
+  thornsDamage?: number;
+  lifestealHit?: number;
+  weaponKind?: 'shield' | 'bow' | 'crossbow' | 'pistol' | 'war_machine' | 'melee';
   weaponReach?: number;
   armorTier?: ArmorTier;
   hungerRestore?: number;
@@ -349,6 +393,7 @@ export type BuildPieceType =
   | 'trapdoor'
   | 'floor'
   | 'ramp'
+  | 'stairs'
   | 'roof'
   | 'balcony'
   | 'palisade'
@@ -388,6 +433,10 @@ export interface BuildPieceData {
   glassWindows?: number[];
   /** Optional world base Y for smooth foundation snapping on uneven terrain */
   baseYOffset?: number;
+  /** True while placed as a translucent blueprint sketch awaiting hold-[E] construction */
+  isBlueprint?: boolean;
+  /** Progress 0..1 while constructing a blueprint sketch */
+  buildProgress?: number;
   door: DoorState;
 }
 
@@ -599,8 +648,8 @@ export interface ToastMessage {
   tone: 'neutral' | 'gain' | 'warn' | 'gold';
 }
 
-export type GameScreen = 'title' | 'playing' | 'inventory' | 'chest' | 'station' | 'paused' | 'dead';
-export type InventoryTab = 'backpack' | 'crafting' | 'upgrades' | 'achievements';
+export type GameScreen = 'title' | 'playing' | 'inventory' | 'chest' | 'station' | 'paused' | 'dead' | 'victory';
+export type InventoryTab = 'backpack' | 'crafting' | 'upgrades' | 'mechanics' | 'achievements';
 
 export interface IslandNavTarget {
   id: string;
@@ -635,6 +684,8 @@ export interface HudSnapshot {
   isBloodMoon: boolean;
   isBlocking: boolean;
   isSpyglassZoom: boolean;
+  isCrouching: boolean;
+  isSprinting: boolean;
   oxygen: number;
   oceanDrownSeconds: number;
   isUnderwater: boolean;
@@ -722,10 +773,32 @@ export interface HudSnapshot {
     relativeAngle: number;
   } | null;
   pirateShipsDefeated: number;
+  activeTitanAlert: {
+    id: 'kraken' | 'monstrum' | 'dragon';
+    name: string;
+    subtitle: string;
+    hp: number;
+    maxHp: number;
+    distance: number;
+    relativeAngle: number;
+    tentaclesAlive?: number;
+    helperActive?: boolean;
+  } | null;
+  titanMarkers: {
+    id: 'kraken' | 'monstrum' | 'dragon';
+    name: string;
+    distance: number;
+    relativeAngle: number;
+    hpPct: number;
+  }[];
+  stormDistortion: number;
+  burningIntensity: number;
+  altarHeartsPlaced: ('kraken' | 'monstrum' | 'dragon')[];
   pointerLocked: boolean;
   achievements: AchievementState;
   upgrades: UpgradeTreeState;
   xpForNextLevel: number;
+  mechanics?: LiveMechanicsState;
   discoveredIslands: string[];
   isMultiplayer: boolean;
   isConnectingRoom: boolean;
