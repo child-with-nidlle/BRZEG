@@ -31,6 +31,7 @@ import type {
 import {
   HOTBAR_SIZE,
   ITEMS,
+  MATERIAL_ITEM_MAP,
   MATERIAL_LABELS,
   PLACEABLE_BUILD_COSTS,
   STATION_LABELS,
@@ -38,6 +39,8 @@ import {
   countItem,
 } from '../game/recipes';
 import { getPieceVariantLabels } from '../game/building';
+import { BUILDING_PREFABS, getPrefabCost } from '../game/prefabs';
+import { DECOR_CATALOG_150, getDecorDef } from '../game/decorations';
 import { ACHIEVEMENTS } from '../game/achievements';
 import { ItemIcon } from './ItemIcon';
 import { WeaponCrosshair } from './WeaponCrosshair';
@@ -49,6 +52,8 @@ interface GameHUDProps {
   onSetBuildPiece: (piece: BuildPieceType) => void;
   onSetBuildPieceVariant: (variant: PieceVariant) => void;
   onSetBuildOtherItem: (item: PlaceableBuildId) => void;
+  onSelectPrefab: (prefabId: string) => void;
+  onSelectDecor: (decorId: string) => void;
   onSetBuildMaterial: (mat: BuildMaterial) => void;
   onOpenInventory: (tab?: InventoryTab) => void;
   onToggleMute: () => void;
@@ -141,6 +146,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onSetBuildPiece,
   onSetBuildPieceVariant,
   onSetBuildOtherItem,
+  onSelectPrefab,
+  onSelectDecor,
   onSetBuildMaterial,
   onOpenInventory,
   onToggleMute,
@@ -667,7 +674,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         {/* Build Mode Strip with Tabs: Budowle | Inne */}
         {snap.buildMode && (
           <div className="pointer-events-auto bg-[rgba(24,21,18,0.92)] border border-[rgba(245,240,230,0.16)] rounded-xl px-3 py-2 flex flex-col items-center gap-2 text-xs max-w-3xl">
-            <div className="flex items-center gap-1 bg-[rgba(40,35,30,0.9)] p-0.5 rounded-lg border border-[rgba(245,240,230,0.08)]">
+            <div className="flex flex-wrap items-center justify-center gap-1 bg-[rgba(40,35,30,0.9)] p-0.5 rounded-lg border border-[rgba(245,240,230,0.08)]">
               <button
                 type="button"
                 onClick={() => onSetBuildTab('structures')}
@@ -678,6 +685,28 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 }`}
               >
                 Budowle
+              </button>
+              <button
+                type="button"
+                onClick={() => onSetBuildTab('prefabs')}
+                className={`px-3 py-1 rounded-md font-medium transition-colors cursor-pointer ${
+                  snap.buildTab === 'prefabs'
+                    ? 'bg-[#E0A446] text-[#181512]'
+                    : 'text-[#B8AE9E] hover:text-[#F5F0E6]'
+                }`}
+              >
+                Gotowe szkice ({BUILDING_PREFABS.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => onSetBuildTab('decor')}
+                className={`px-3 py-1 rounded-md font-medium transition-colors cursor-pointer ${
+                  snap.buildTab === 'decor'
+                    ? 'bg-[#E0A446] text-[#181512]'
+                    : 'text-[#B8AE9E] hover:text-[#F5F0E6]'
+                }`}
+              >
+                Ozdoby ({DECOR_CATALOG_150.length})
               </button>
               <button
                 type="button"
@@ -692,7 +721,105 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               </button>
             </div>
 
-            {snap.buildTab === 'structures' ? (
+            {snap.buildTab === 'prefabs' ? (
+              <div className="flex flex-col items-center gap-2 w-full">
+                <div className="flex flex-wrap items-center justify-center gap-1.5">
+                  {BUILDING_PREFABS.map((pf) => {
+                    const active = snap.selectedPrefabId === pf.id;
+                    const cost = getPrefabCost(pf);
+                    const matRes = MATERIAL_ITEM_MAP[snap.buildMaterial];
+                    const affordable = snap.isCreative || countItem(snap.slots, matRes) >= cost;
+                    return (
+                      <button
+                        key={pf.id}
+                        type="button"
+                        onClick={() => onSelectPrefab(pf.id)}
+                        className={`px-2.5 py-1.5 rounded-lg border text-left transition-colors cursor-pointer flex flex-col leading-tight ${
+                          active
+                            ? 'bg-[#E0A446]/24 border-[#E0A446] text-[#F5F0E6]'
+                            : affordable
+                            ? 'bg-[rgba(40,35,30,0.82)] border-[rgba(245,240,230,0.12)] text-[#F5F0E6] hover:bg-[rgba(58,50,42,0.9)]'
+                            : 'bg-[rgba(32,28,24,0.68)] border-[rgba(245,240,230,0.08)] text-[#8E8578]'
+                        }`}
+                      >
+                        <span className="font-semibold whitespace-nowrap">
+                          {pf.name} <span className="text-[10px] text-[#B8AE9E]">({pf.footprint})</span>
+                        </span>
+                        <span className={`text-[10px] tabular-nums ${affordable ? 'text-[#CBE8C2]' : 'text-[#D96452]'}`}>
+                          {pf.pieces.length} el. · {snap.isCreative ? '∞' : `${cost} ${MATERIAL_LABELS[snap.buildMaterial]}`}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-1 border-t border-[rgba(245,240,230,0.08)] w-full tabular-nums">
+                  {materialOptions.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => onSetBuildMaterial(m.id)}
+                      className={`px-2 py-0.5 rounded transition-colors cursor-pointer ${
+                        snap.buildMaterial === m.id
+                          ? 'bg-[rgba(245,240,230,0.16)] text-[#F5F0E6] font-semibold'
+                          : 'text-[#B8AE9E] hover:text-[#F5F0E6]'
+                      }`}
+                    >
+                      {m.label} {snap.isCreative ? '∞' : m.count}
+                    </button>
+                  ))}
+                  <span className="text-[11px] text-[#B8AE9E]">
+                    · <strong className="text-[#E0A446]">R</strong> obróć · <strong className="text-[#E0A446]">LPM</strong> postaw szkic · przytrzymaj <strong className="text-[#E0A446]">E</strong> aby wybudować
+                  </span>
+                </div>
+              </div>
+            ) : snap.buildTab === 'decor' ? (
+              (() => {
+                const cur = getDecorDef(snap.selectedDecorId) ?? DECOR_CATALOG_150[0];
+                const curIdx = DECOR_CATALOG_150.findIndex((d) => d.id === cur.id);
+                const sliceStart = Math.max(0, Math.min(DECOR_CATALOG_150.length - 8, curIdx - 3));
+                const quick = DECOR_CATALOG_150.slice(sliceStart, sliceStart + 8);
+                return (
+                  <div className="flex flex-col items-center gap-2 w-full">
+                    <div className="flex flex-wrap items-center justify-center gap-1.5">
+                      {quick.map((d) => {
+                        const active = snap.selectedDecorId === d.id;
+                        return (
+                          <button
+                            key={d.id}
+                            type="button"
+                            onClick={() => onSelectDecor(d.id)}
+                            className={`px-2 py-1 rounded border text-[11px] flex items-center gap-1.5 cursor-pointer transition-colors ${
+                              active
+                                ? 'bg-[#E0A446]/24 border-[#E0A446] text-[#F5F0E6] font-semibold'
+                                : 'bg-[rgba(40,35,30,0.82)] border-[rgba(245,240,230,0.12)] text-[#B8AE9E] hover:text-[#F5F0E6]'
+                            }`}
+                          >
+                            <span
+                              className="w-3 h-3 rounded-sm border border-[rgba(255,255,255,0.3)] shrink-0"
+                              style={{ background: d.primaryColor }}
+                              aria-hidden="true"
+                            />
+                            <span className="whitespace-nowrap">#{d.index} {d.name}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="flex flex-wrap items-center justify-center gap-2 pt-1 border-t border-[rgba(245,240,230,0.08)] w-full">
+                      <span className="text-[11px] text-[#B8AE9E] tabular-nums">
+                        Scroll/R: zmień i obróć · LPM: postaw · E: obróć postawioną · B: usuń
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onOpenInventory('mechanics')}
+                        className="px-2.5 py-1 rounded bg-[#E0A446] hover:bg-[#f0b758] text-[#181512] font-semibold text-[11px] cursor-pointer"
+                      >
+                        Otwórz pełny katalog (150 ozdób)
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()
+            ) : snap.buildTab === 'structures' ? (
               <div className="flex flex-wrap items-center justify-center gap-2">
                 <div className="flex flex-wrap items-center justify-center gap-1">
                   {PIECE_LIST.map((p) => {

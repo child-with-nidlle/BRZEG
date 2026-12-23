@@ -161,7 +161,7 @@ export type ItemId =
 export type StationType = 'workbench' | 'furnace' | 'anvil' | 'tailor' | 'boatyard';
 export type ChestTier = 'wood' | 'copper' | 'iron';
 export type BoatTier = 1 | 2 | 3;
-export type BuildTab = 'structures' | 'other';
+export type BuildTab = 'structures' | 'other' | 'prefabs' | 'decor';
 export type SurvivalPropType =
   | 'bed'
   | 'rain_barrel'
@@ -632,6 +632,14 @@ export interface WorldSaveData {
   upgrades?: UpgradeTreeState;
   discoveredIslands?: string[];
   sharpenTimer?: number;
+  decorations?: Array<{
+    id: string;
+    decorId: string;
+    x: number;
+    y: number;
+    z: number;
+    rotY: number;
+  }>;
 }
 
 export interface TargetPrompt {
@@ -746,6 +754,9 @@ export interface HudSnapshot {
   buildPiece: BuildPieceType;
   buildPieceVariant: PieceVariant;
   buildOtherItem: PlaceableBuildId;
+  selectedPrefabId: string;
+  selectedDecorId: string;
+  placedDecorCount: number;
   buildMaterial: BuildMaterial;
   buildRotation: number;
   buildLevelOffset: number;

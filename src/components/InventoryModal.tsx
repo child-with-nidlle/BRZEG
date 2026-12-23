@@ -37,6 +37,7 @@ interface InventoryModalProps {
   onCraft: (recipeId: string) => void;
   onSpawnCreativeItem?: (itemId: ItemId) => void;
   onUnlockUpgrade?: (id: UpgradeId) => void;
+  onSelectDecor?: (decorId: string, closeInventory?: boolean) => void;
 }
 
 const RECIPE_GROUPS: { id: RecipeGroup; title: string }[] = [
@@ -62,6 +63,7 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
   onCraft,
   onSpawnCreativeItem,
   onUnlockUpgrade,
+  onSelectDecor,
 }) => {
   const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
@@ -229,7 +231,7 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
               }`}
             >
               <Sparkles className="w-3.5 h-3.5" />
-              Mechaniki (100)
+              Ozdoby (150)
             </button>
             <button
               type="button"
@@ -606,7 +608,7 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
           /* Interactive 2,000-node Unique Constellation Upgrade Tree */
           <UpgradeTreeCanvas snap={snap} onUnlockUpgrade={onUnlockUpgrade} />
         ) : snap.inventoryTab === 'mechanics' ? (
-          <MechanicsPanel snap={snap} />
+          <MechanicsPanel snap={snap} onSelectDecor={onSelectDecor} />
         ) : (
           /* Achievements Tab */
           <div className="p-6 overflow-y-auto brzeg-scroll flex flex-col gap-4">

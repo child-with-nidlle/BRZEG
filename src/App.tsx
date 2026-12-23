@@ -69,6 +69,8 @@ export default function App() {
           onSetBuildPiece={(piece) => engineRef.current?.setBuildPiece(piece)}
           onSetBuildPieceVariant={(variant) => engineRef.current?.setBuildPieceVariant(variant)}
           onSetBuildOtherItem={(item) => engineRef.current?.setBuildOtherItem(item)}
+          onSelectPrefab={(id) => engineRef.current?.setSelectedPrefab(id)}
+          onSelectDecor={(id) => engineRef.current?.setSelectedDecor(id, false)}
           onSetBuildMaterial={(mat) => engineRef.current?.setBuildMaterial(mat)}
           onOpenInventory={(tab) => engineRef.current?.toggleInventory(tab)}
           onToggleMute={() => engineRef.current?.toggleMute()}
@@ -90,6 +92,7 @@ export default function App() {
           onCraft={(id) => engineRef.current?.craft(id)}
           onSpawnCreativeItem={(id) => engineRef.current?.spawnCreativeItem(id)}
           onUnlockUpgrade={(id) => engineRef.current?.unlockUpgrade(id)}
+          onSelectDecor={(id, close) => engineRef.current?.setSelectedDecor(id, close)}
         />
       )}
 

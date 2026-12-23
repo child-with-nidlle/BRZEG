@@ -123,6 +123,18 @@ import {
   type UpgradeBonuses,
 } from './upgrades';
 import { createInitialMechanicsState, type LiveMechanicsState } from './mechanics';
+import {
+  BUILDING_PREFABS,
+  getPrefabCost,
+  getPrefabDef,
+  rotatePrefabPiece,
+} from './prefabs';
+import {
+  DECOR_CATALOG_150,
+  createDecorMesh,
+  getDecorDef,
+  type PlacedDecorData,
+} from './decorations';
 import { sound } from './audio';
 import { createProceduralTextures, type ProceduralTextures } from './textures';
 import {
@@ -731,8 +743,20 @@ export class BrzegEngine {
   private buildPiece: BuildPieceType = 'wall';
   private buildPieceVariant: PieceVariant = 0;
   private buildOtherItem: PlaceableBuildId = 'chest';
+  private selectedPrefabId: string = BUILDING_PREFABS[0].id;
+  private selectedDecorId: string = DECOR_CATALOG_150[0].id;
   private buildMaterial: BuildMaterial = 'wood';
   private buildRotation = 0;
+  private decorations = new Map<string, { data: PlacedDecorData; group: THREE.Group }>();
+  private decorSeq = 1;
+  private decorGhostGroup: THREE.Group | null = null;
+  private decorGhostKey = '';
+  private decorGhostPos = new THREE.Vector3();
+  private decorGhostValid = false;
+  private prefabGhostGroup: THREE.Group | null = null;
+  private prefabGhostKey = '';
+  private prefabGhostBase = { gx: 0, gy: 0, gz: 0, rot: 0, baseYOffset: 0 };
+  private prefabGhostValid = false;
   private showHints = true;
   private timeOfDay = 0.39; // Warm sunny morning
   private dayCount = 1;
@@ -2795,6 +2819,8 @@ export class BrzegEngine {
     this.buildTab = tab;
     this.buildMode = true;
     this.ghostVisual.group.visible = tab === 'structures';
+    if (tab !== 'prefabs') this.hidePrefabGhost();
+    if (tab !== 'decor') this.hideDecorGhost();
     this.updateHeldItemVisual();
     this.emitSnapshot();
   }
@@ -2806,6 +2832,8 @@ export class BrzegEngine {
     this.buildPiece = piece;
     this.buildMode = true;
     this.ghostVisual.group.visible = true;
+    this.hidePrefabGhost();
+    this.hideDecorGhost();
     this.updateHeldItemVisual();
     this.emitSnapshot();
   }
@@ -2817,7 +2845,43 @@ export class BrzegEngine {
     this.buildOtherItem = item;
     this.buildMode = true;
     this.ghostVisual.group.visible = false;
+    this.hidePrefabGhost();
+    this.hideDecorGhost();
     this.updateHeldItemVisual();
+    this.emitSnapshot();
+  }
+
+  public setSelectedPrefab(prefabId: string): void {
+    if (!getPrefabDef(prefabId)) return;
+    this.cancelEditMode();
+    this.cancelFishing();
+    this.selectedPrefabId = prefabId;
+    this.buildTab = 'prefabs';
+    this.buildMode = true;
+    this.ghostVisual.group.visible = false;
+    this.hideDecorGhost();
+    this.prefabGhostKey = '';
+    sound.playEditTick();
+    this.emitSnapshot();
+  }
+
+  public setSelectedDecor(decorId: string, closeInventory = false): void {
+    const def = getDecorDef(decorId);
+    if (!def) return;
+    this.cancelEditMode();
+    this.cancelFishing();
+    this.selectedDecorId = decorId;
+    this.buildTab = 'decor';
+    this.buildMode = true;
+    this.ghostVisual.group.visible = false;
+    this.hidePrefabGhost();
+    this.decorGhostKey = '';
+    if (closeInventory) {
+      this.screen = 'playing';
+      this.requestPointerLock();
+    }
+    sound.playEditTick();
+    this.pushToast(`Ozdoba: ${def.name} ([LPM] postaw · [R] obróć)`, 'neutral');
     this.emitSnapshot();
   }
 
@@ -3035,6 +3099,7 @@ export class BrzegEngine {
         },
         discoveredIslands: Array.from(this.discoveredIslands),
         sharpenTimer: this.sharpenTimer,
+        decorations: Array.from(this.decorations.values()).map((d) => ({ ...d.data })),
       };
       localStorage.setItem(this.getSaveKey(this.activeSaveSlot), JSON.stringify(data));
       this.lastSavedAt = data.savedAt;
@@ -3234,6 +3299,12 @@ export class BrzegEngine {
         this.spawnDefaultLivestock();
       }
 
+      if (Array.isArray(data.decorations)) {
+        for (const dd of data.decorations) {
+          this.spawnDecoration(dd);
+        }
+      }
+
       this.lootedTreasures = new Set(
         Array.isArray(data.lootedTreasures) ? data.lootedTreasures : []
       );
@@ -3290,6 +3361,14 @@ export class BrzegEngine {
       this.scene.remove(sp.group);
     }
     this.survivalProps.clear();
+
+    for (const dec of this.decorations.values()) {
+      disposePropGroup(dec.group);
+      this.scene.remove(dec.group);
+    }
+    this.decorations.clear();
+    this.hidePrefabGhost();
+    this.hideDecorGhost();
 
     for (const b of this.boats.values()) {
       disposePropGroup(b.group);
@@ -4784,7 +4863,7 @@ export class BrzegEngine {
     }
 
     if (code === 'BracketRight' || code === 'ArrowUp') {
-      if (this.buildMode && this.buildTab === 'structures') {
+      if (this.buildMode && (this.buildTab === 'structures' || this.buildTab === 'prefabs')) {
         this.buildLevelOffset = Math.min(3, this.buildLevelOffset + 1);
         sound.playEditTick();
         this.emitSnapshot();
@@ -4792,7 +4871,7 @@ export class BrzegEngine {
       return;
     }
     if (code === 'BracketLeft' || code === 'ArrowDown') {
-      if (this.buildMode && this.buildTab === 'structures') {
+      if (this.buildMode && (this.buildTab === 'structures' || this.buildTab === 'prefabs')) {
         this.buildLevelOffset = Math.max(-1, this.buildLevelOffset - 1);
         sound.playEditTick();
         this.emitSnapshot();
@@ -4822,15 +4901,16 @@ export class BrzegEngine {
     }
 
     if (code === 'KeyR') {
-      if (this.buildMode && this.buildTab === 'structures') {
+      if (this.buildMode && (this.buildTab === 'structures' || this.buildTab === 'prefabs')) {
         this.buildRotation = (this.buildRotation + 1) % 4;
+        this.prefabGhostKey = '';
         sound.playEditTick();
         this.emitSnapshot();
         return;
       }
       const held = this.slots[this.selectedHotbar];
       if (
-        (this.buildMode && this.buildTab === 'other') ||
+        (this.buildMode && (this.buildTab === 'other' || this.buildTab === 'decor')) ||
         (!this.buildMode && held && isPlaceableItemId(held.itemId))
       ) {
         this.propRotOffset = (this.propRotOffset + Math.PI / 4) % (Math.PI * 2);
@@ -4975,6 +5055,10 @@ export class BrzegEngine {
       if (this.buildMode) {
         if (this.buildTab === 'other') {
           this.tryPlaceOtherFromBuildBar();
+        } else if (this.buildTab === 'prefabs') {
+          this.tryPlacePrefab();
+        } else if (this.buildTab === 'decor') {
+          this.tryPlaceDecor();
         } else {
           this.tryPlaceBuild();
         }
@@ -4994,9 +5078,16 @@ export class BrzegEngine {
         return;
       }
       if (this.buildMode) {
-        if (this.buildTab === 'other') {
+        if (this.buildTab === 'other' || this.buildTab === 'decor') {
           this.propRotOffset = (this.propRotOffset + Math.PI / 4) % (Math.PI * 2);
           sound.playEditTick();
+          return;
+        }
+        if (this.buildTab === 'prefabs') {
+          this.buildRotation = (this.buildRotation + 1) % 4;
+          this.prefabGhostKey = '';
+          sound.playEditTick();
+          this.emitSnapshot();
           return;
         }
         const order: BuildMaterial[] = ['wood', 'stone', 'metal'];
@@ -5086,6 +5177,22 @@ export class BrzegEngine {
         this.emitSnapshot();
         return;
       }
+      if (this.buildTab === 'prefabs') {
+        const curIdx = BUILDING_PREFABS.findIndex((p) => p.id === this.selectedPrefabId);
+        const nextIdx = (curIdx + dir + BUILDING_PREFABS.length) % BUILDING_PREFABS.length;
+        this.selectedPrefabId = BUILDING_PREFABS[nextIdx].id;
+        this.prefabGhostKey = '';
+        this.emitSnapshot();
+        return;
+      }
+      if (this.buildTab === 'decor') {
+        const curIdx = DECOR_CATALOG_150.findIndex((d) => d.id === this.selectedDecorId);
+        const nextIdx = (curIdx + dir + DECOR_CATALOG_150.length) % DECOR_CATALOG_150.length;
+        this.selectedDecorId = DECOR_CATALOG_150[nextIdx].id;
+        this.decorGhostKey = '';
+        this.emitSnapshot();
+        return;
+      }
       const order: BuildPieceType[] = [
         'wall',
         'window_wall',
@@ -5165,6 +5272,9 @@ export class BrzegEngine {
     }
     for (const sp of this.survivalProps.values()) {
       list.push(sp.group);
+    }
+    for (const dec of this.decorations.values()) {
+      list.push(dec.group);
     }
     for (const bt of this.boats.values()) {
       list.push(bt.group);
@@ -6081,6 +6191,14 @@ export class BrzegEngine {
       this.toggleCampfire(hit.object.userData.campfireId as string);
     } else if (kind === 'survival_prop') {
       this.interactSurvivalProp(hit.object.userData.propId as string);
+    } else if (kind === 'decor') {
+      const decId = hit.object.userData.decorId as string | undefined;
+      const dec = decId ? this.decorations.get(decId) : undefined;
+      if (dec) {
+        dec.data.rotY = (dec.data.rotY + Math.PI / 4) % (Math.PI * 2);
+        dec.group.rotation.y = dec.data.rotY;
+        sound.playEditTick();
+      }
     } else if (kind === 'station') {
       this.openStationCrafting(hit.object.userData.stationType as StationType);
     } else if (kind === 'window_slot') {
@@ -6930,8 +7048,29 @@ export class BrzegEngine {
     if (this.editingPieceId || this.screen !== 'playing') {
       this.ghostVisual.group.visible = false;
       this.hidePropGhost();
+      this.hidePrefabGhost();
+      this.hideDecorGhost();
       return;
     }
+
+    if (this.buildMode && this.buildTab === 'prefabs') {
+      this.ghostVisual.group.visible = false;
+      this.hidePropGhost();
+      this.hideDecorGhost();
+      this.updatePrefabGhost();
+      return;
+    }
+
+    if (this.buildMode && this.buildTab === 'decor') {
+      this.ghostVisual.group.visible = false;
+      this.hidePropGhost();
+      this.hidePrefabGhost();
+      this.updateDecorGhost();
+      return;
+    }
+
+    this.hidePrefabGhost();
+    this.hideDecorGhost();
 
     // Placeable ghost + snap grid when in Build Mode "Inne" tab
     if (this.buildMode && this.buildTab === 'other') {
@@ -7210,6 +7349,283 @@ export class BrzegEngine {
     this.emitSnapshot();
   }
 
+  private hidePrefabGhost(): void {
+    if (this.prefabGhostGroup) {
+      this.prefabGhostGroup.visible = false;
+    }
+  }
+
+  private updatePrefabGhost(): void {
+    const prefab = getPrefabDef(this.selectedPrefabId);
+    if (!prefab) {
+      this.hidePrefabGhost();
+      return;
+    }
+    this.camera.getWorldDirection(_v1);
+    const horizLen = Math.hypot(_v1.x, _v1.z);
+    const fx = horizLen > 0.05 ? _v1.x / horizLen : -Math.sin(this.yaw);
+    const fz = horizLen > 0.05 ? _v1.z / horizLen : -Math.cos(this.yaw);
+    const tx = this.playerPos.x + fx * 9.5;
+    const tz = this.playerPos.z + fz * 9.5;
+    const gx = Math.floor(tx / CELL_W);
+    const gz = Math.floor(tz / CELL_W);
+
+    const anchor = this.findNearbyBuildAnchor(gx, gz);
+    let gy: number;
+    let baseYOffset: number;
+    if (anchor) {
+      baseYOffset = anchor.baseYOffset ?? 0;
+      gy = Math.round((this.playerPos.y - baseYOffset) / CELL_H) + this.buildLevelOffset;
+    } else {
+      const groundY = this.getGroundHeight(gx * CELL_W + CELL_W / 2, gz * CELL_W + CELL_W / 2);
+      const desiredY = Math.abs(groundY - 3.2) < 0.25 ? 3.2 : Math.max(this.playerPos.y, groundY);
+      gy = Math.floor(desiredY / CELL_H) + this.buildLevelOffset;
+      const rawOffset = desiredY - Math.floor(desiredY / CELL_H) * CELL_H;
+      baseYOffset = Math.abs(rawOffset) < 0.12 ? 0 : Math.round(rawOffset * 20) / 20;
+    }
+
+    const matItem = MATERIAL_ITEM_MAP[this.buildMaterial];
+    const totalCost = getPrefabCost(prefab);
+    const valid = this.isCreative || countItem(this.slots, matItem) >= totalCost;
+    const rot = ((this.buildRotation % 4) + 4) % 4;
+    this.prefabGhostBase = { gx, gy, gz, rot, baseYOffset };
+    this.prefabGhostValid = valid;
+
+    const rebuildKey = `${prefab.id}:${rot}:${valid ? 1 : 0}`;
+    if (!this.prefabGhostGroup || this.prefabGhostKey !== rebuildKey) {
+      if (this.prefabGhostGroup) {
+        disposePropGroup(this.prefabGhostGroup);
+        this.scene.remove(this.prefabGhostGroup);
+      }
+      const grp = new THREE.Group();
+      const mat = valid ? this.buildMats.ghostValid : this.buildMats.ghostInvalid;
+      for (const spec of prefab.pieces) {
+        const rp = rotatePrefabPiece(spec, rot);
+        const rx = rp.gx * CELL_W;
+        const ry = rp.gy * CELL_H;
+        const rz = rp.gz * CELL_W;
+        const edge = isEdgePiece(spec.type);
+        let mesh: THREE.Mesh;
+        if (edge) {
+          const isH = rp.rotation === 0 || rp.rotation === 2;
+          const h = spec.type === 'half_wall' || spec.type === 'fence' ? CELL_H * 0.45 : CELL_H;
+          const geo = isH
+            ? new THREE.BoxGeometry(CELL_W, h, 0.24)
+            : new THREE.BoxGeometry(0.24, h, CELL_W);
+          mesh = new THREE.Mesh(geo, mat);
+          const ox = rp.rotation === 1 ? rx + CELL_W : rp.rotation === 3 ? rx : rx + CELL_W / 2;
+          const oz = rp.rotation === 2 ? rz + CELL_W : rp.rotation === 0 ? rz : rz + CELL_W / 2;
+          mesh.position.set(ox, ry + h / 2, oz);
+        } else if (spec.type === 'pillar') {
+          mesh = new THREE.Mesh(new THREE.BoxGeometry(0.45, CELL_H, 0.45), mat);
+          mesh.position.set(rx + CELL_W / 2, ry + CELL_H / 2, rz + CELL_W / 2);
+        } else if (spec.type === 'roof' || spec.type === 'ramp' || spec.type === 'stairs') {
+          const geo = new THREE.BoxGeometry(CELL_W * 0.96, 0.28, CELL_W * 1.15);
+          mesh = new THREE.Mesh(geo, mat);
+          mesh.position.set(rx + CELL_W / 2, ry + CELL_H * 0.5, rz + CELL_W / 2);
+          mesh.rotation.y = (rp.rotation * Math.PI) / 2;
+          mesh.rotation.x = Math.atan2(CELL_H, CELL_W);
+        } else {
+          mesh = new THREE.Mesh(new THREE.BoxGeometry(CELL_W, 0.26, CELL_W), mat);
+          mesh.position.set(rx + CELL_W / 2, ry + 0.13, rz + CELL_W / 2);
+        }
+        grp.add(mesh);
+      }
+      this.prefabGhostGroup = grp;
+      this.prefabGhostKey = rebuildKey;
+      this.scene.add(grp);
+    }
+
+    this.prefabGhostGroup.position.set(gx * CELL_W, gy * CELL_H + baseYOffset, gz * CELL_W);
+    this.prefabGhostGroup.visible = true;
+  }
+
+  private tryPlacePrefab(): void {
+    const prefab = getPrefabDef(this.selectedPrefabId);
+    if (!prefab) return;
+    this.updatePrefabGhost();
+    const matItem = MATERIAL_ITEM_MAP[this.buildMaterial];
+    const totalCost = getPrefabCost(prefab);
+    if (!this.isCreative && countItem(this.slots, matItem) < totalCost) {
+      this.pushToast(
+        `Potrzebujesz ${totalCost} ${ITEMS[matItem].name} na szkic: ${prefab.name}`,
+        'warn'
+      );
+      return;
+    }
+
+    let placed = 0;
+    const hpMult = this.getUpgradeBonuses().buildMaxHpMult;
+    for (const spec of prefab.pieces) {
+      const rp = rotatePrefabPiece(spec, this.prefabGhostBase.rot);
+      const gx = this.prefabGhostBase.gx + rp.gx;
+      const gy = this.prefabGhostBase.gy + rp.gy;
+      const gz = this.prefabGhostBase.gz + rp.gz;
+      const norm = normalizeGridSlot(gx, gy, gz, spec.type, rp.rotation);
+      if (this.builds.has(norm.key) || this.hasEdgeConflict(gx, gy, gz, spec.type, rp.rotation)) {
+        continue;
+      }
+      const data = createBuildPieceData(
+        gx,
+        gy,
+        gz,
+        spec.type,
+        rp.rotation,
+        this.buildMaterial,
+        this.prefabGhostBase.baseYOffset,
+        hasPieceVariants(spec.type) ? (spec.variant ?? 0) : 0
+      );
+      if (hpMult > 1) {
+        data.maxHp = Math.round(data.maxHp * hpMult);
+        data.hp = data.maxHp;
+      }
+      if (!this.isCreative) {
+        data.isBlueprint = true;
+        data.buildProgress = 0;
+      }
+      this.spawnBuildPiece(data);
+      this.sendNet({ type: 'world:upsert_build', build: data });
+      placed++;
+    }
+
+    if (placed === 0) {
+      this.pushToast('To miejsce jest już zajęte przez inne budowle.', 'warn');
+      return;
+    }
+    if (!this.isCreative) {
+      removeItemFromSlots(this.slots, matItem, Math.min(totalCost, countItem(this.slots, matItem)));
+    }
+    this.recordStat('buildsPlaced', placed);
+    if (this.isCreative) {
+      this.grantXp(Math.min(40, placed * 2));
+      this.pushToast(`Postawiono gotowy budynek: ${prefab.name} (${placed} elementów)!`, 'gain');
+    } else {
+      this.pushToast(
+        `Postawiono szkic: ${prefab.name} (${placed} el.) — przytrzymaj [E] aby zbudować!`,
+        'gain'
+      );
+    }
+    sound.playBuild();
+    this.swingTimer = 0.16;
+    this.emitSnapshot();
+  }
+
+  private hideDecorGhost(): void {
+    if (this.decorGhostGroup) {
+      this.decorGhostGroup.visible = false;
+    }
+  }
+
+  private updateDecorGhost(): void {
+    const def = getDecorDef(this.selectedDecorId);
+    if (!def) {
+      this.hideDecorGhost();
+      return;
+    }
+    const surfaceTargets: THREE.Object3D[] = [
+      ...this.terrainMeshes,
+      ...Array.from(this.builds.values()).map((b) => b.group),
+      ...Array.from(this.decorations.values()).map((d) => d.group),
+    ];
+    const hit = this.raycastCenter(14, surfaceTargets);
+    if (hit) {
+      this.decorGhostPos.copy(hit.point);
+    } else {
+      this.camera.getWorldDirection(_v1);
+      const tx = this.playerPos.x + _v1.x * 4.5;
+      const tz = this.playerPos.z + _v1.z * 4.5;
+      this.decorGhostPos.set(tx, this.getGroundHeight(tx, tz), tz);
+    }
+
+    const matItem = def.costMat === 'wood' ? 'wood' : 'stone';
+    const valid = this.isCreative || countItem(this.slots, matItem) >= def.costCount;
+    this.decorGhostValid = valid;
+    const key = `${def.id}:${valid ? 1 : 0}`;
+    if (!this.decorGhostGroup || this.decorGhostKey !== key) {
+      if (this.decorGhostGroup) {
+        disposePropGroup(this.decorGhostGroup);
+        this.scene.remove(this.decorGhostGroup);
+      }
+      this.decorGhostGroup = createDecorMesh(def, true, valid);
+      this.decorGhostKey = key;
+      this.scene.add(this.decorGhostGroup);
+    }
+    this.decorGhostGroup.position.copy(this.decorGhostPos);
+    this.decorGhostGroup.rotation.set(0, this.yaw + Math.PI + this.propRotOffset, 0);
+    this.decorGhostGroup.visible = true;
+  }
+
+  private tryPlaceDecor(): void {
+    const def = getDecorDef(this.selectedDecorId);
+    if (!def) return;
+    this.updateDecorGhost();
+    const matItem = def.costMat === 'wood' ? 'wood' : 'stone';
+    if (!this.isCreative && countItem(this.slots, matItem) < def.costCount) {
+      this.pushToast(
+        `Potrzebujesz ${def.costCount} ${ITEMS[matItem].name} na: ${def.name}`,
+        'warn'
+      );
+      return;
+    }
+    if (!this.isCreative) {
+      removeItemFromSlots(this.slots, matItem, def.costCount);
+    }
+    const data: PlacedDecorData = {
+      id: `dec_${Date.now()}_${this.decorSeq++}`,
+      decorId: def.id,
+      x: Math.round(this.decorGhostPos.x * 100) / 100,
+      y: Math.round(this.decorGhostPos.y * 100) / 100,
+      z: Math.round(this.decorGhostPos.z * 100) / 100,
+      rotY: this.yaw + Math.PI + this.propRotOffset,
+    };
+    this.spawnDecoration(data);
+    sound.playBuild();
+    this.spawnParticles(this.decorGhostPos, def.accentColor, 6);
+    this.swingTimer = 0.14;
+    this.pushToast(`Postawiono ozdobę: ${def.name}`, 'gain');
+    this.emitSnapshot();
+  }
+
+  private spawnDecoration(data: PlacedDecorData): void {
+    const def = getDecorDef(data.decorId);
+    if (!def) return;
+    const prev = this.decorations.get(data.id);
+    if (prev) {
+      disposePropGroup(prev.group);
+      this.scene.remove(prev.group);
+    }
+    const group = createDecorMesh(def, false, true);
+    group.position.set(data.x, data.y, data.z);
+    group.rotation.y = data.rotY;
+    group.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.userData.kind = 'decor';
+        obj.userData.decorId = data.id;
+      }
+    });
+    this.scene.add(group);
+    this.decorations.set(data.id, { data, group });
+  }
+
+  private removeDecoration(id: string, point: THREE.Vector3): void {
+    const dec = this.decorations.get(id);
+    if (!dec) return;
+    const def = getDecorDef(dec.data.decorId);
+    disposePropGroup(dec.group);
+    this.scene.remove(dec.group);
+    this.decorations.delete(id);
+    sound.playDemolish();
+    if (def && !this.isCreative) {
+      const matItem = def.costMat === 'wood' ? 'wood' : 'stone';
+      addItemToSlots(this.slots, matItem, def.costCount);
+      this.pushToast(`Usunięto: ${def.name} (+${def.costCount} ${ITEMS[matItem].name})`, 'neutral');
+    } else if (def) {
+      this.pushToast(`Usunięto: ${def.name}`, 'neutral');
+    }
+    this.spawnParticles(point, def?.primaryColor ?? '#d4c3a3', 6);
+    this.emitSnapshot();
+  }
+
   private tryChangeAimedBuildMaterial(): void {
     const buildGroups = Array.from(this.builds.values()).map((b) => b.group);
     const hit = this.raycastCenter(8.5, buildGroups);
@@ -7381,12 +7797,19 @@ export class BrzegEngine {
       ...Array.from(this.stations.values()).map((s) => s.group),
       ...Array.from(this.campfires.values()).map((cf) => cf.group),
       ...Array.from(this.survivalProps.values()).map((sp) => sp.group),
+      ...Array.from(this.decorations.values()).map((d) => d.group),
       ...Array.from(this.farms.values()).map((f) => f.group),
       ...Array.from(this.builds.values()).map((b) => b.group),
     ];
     const hit = this.raycastCenter(8.5, targets);
     if (!hit) return;
     const kind = hit.object.userData.kind as string | undefined;
+
+    if (kind === 'decor') {
+      const decId = hit.object.userData.decorId as string | undefined;
+      if (decId) this.removeDecoration(decId, hit.point);
+      return;
+    }
 
     if (kind === 'boat_deck_build') {
       const boatId = hit.object.userData.boatId as string | undefined;
@@ -15313,6 +15736,19 @@ export class BrzegEngine {
         action: holdingSword ? '[E] Crafting' : '[E] Crafting · [LPM] Zniszcz',
         progress: hp < maxHp ? hp / maxHp : undefined,
       };
+    } else if (kind === 'decor') {
+      const dec = this.decorations.get(hit.object.userData.decorId as string);
+      const def = dec ? getDecorDef(dec.data.decorId) : undefined;
+      if (!dec || !def) return;
+      this.contextHints = [
+        { key: 'E', label: 'Obróć ozdobę (+45°)', highlight: true },
+        { key: 'B', label: 'Usuń (zwrot surowca)' },
+      ];
+      this.targetPrompt = {
+        title: `#${def.index} ${def.name}`,
+        detail: def.description,
+        action: '[E] Obróć · [B] Usuń',
+      };
     } else if (kind === 'pirate_crew') {
       const ps = this.pirateShips.get(hit.object.userData.pirateShipId as string);
       const c = ps?.crew.find((m) => m.id === hit.object.userData.crewId);
@@ -18790,6 +19226,9 @@ export class BrzegEngine {
       buildPiece: this.buildPiece,
       buildPieceVariant: this.buildPieceVariant,
       buildOtherItem: this.buildOtherItem,
+      selectedPrefabId: this.selectedPrefabId,
+      selectedDecorId: this.selectedDecorId,
+      placedDecorCount: this.decorations.size,
       buildMaterial: this.buildMaterial,
       buildRotation: this.buildRotation,
       buildLevelOffset: this.buildLevelOffset,
